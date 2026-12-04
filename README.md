@@ -39,6 +39,16 @@ Commit `dist/mfl-league.js` along with the source changes.
    Never enable this on the real league.
 4. To turn emails off: `window.MFLX_CONFIG = { emails: false }`.
 
+## Demo (sample data, nothing sent)
+- Standalone: `http://localhost:8766/preview/demo.html`
+- On a real MFL league page, from the console:
+  ```js
+  for (const f of ['preview/demo-mock.js', 'dist/mfl-league.js']) await new Promise((ok) => {
+    const s = document.createElement('script'); s.src = 'http://localhost:8766/' + f; s.onload = ok; document.head.appendChild(s);
+  });
+  ```
+  `demo-mock.js` answers the panel's MFL API calls itself, so trades, rosters and emails are all fake.
+
 ## Local testing
 Run the `mfl-league-preview` launch config (serves this folder on http://localhost:8766).
 On a league page, logged in, load the build from the console:
