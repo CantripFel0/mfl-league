@@ -1,0 +1,251 @@
+/*!
+ * Trade email template for the MFL trade panel.
+ * buildTradeEmail(data) -> { subject, preheader, html, text }
+ *
+ * Email clients ignore <style> blocks and scripts, so the HTML uses only tables and
+ * inline styles. It's 600px wide, scales down on phones, and looks fine in dark mode.
+ *
+ * data = {
+ *   league:    { name, url },
+ *   event:     'offer' | 'counter' | 'accepted' | 'declined' | 'withdrawn' | 'message',
+ *   actor:     'Franchise 2',            // who did the thing
+ *   recipient: 'Franchise 1',            // who the email is for
+ *   trade: {
+ *     get:  [{ name, pos, team } | { name, sub }],  // from the recipient's side
+ *     give: [...],
+ *     note: 'optional offer note',
+ *     expires: 'Fri, Dec 11 at 1:00 PM ET',
+ *     status: 'pending' | 'accepted' | 'declined' | 'withdrawn',
+ *   },
+ *   chat:      [{ from: 'Franchise 2', mine: false, text, time: 'Tue 7:42 PM' }],
+ *   chatTotal: 9,                         // total messages in the thread (optional)
+ *   links:     { review, chat, prefs },
+ * }
+ */
+(function (root) {
+  'use strict';
+
+  const C = {
+    ink: '#0f172a', body: '#334155', mute: '#64748b', line: '#e2e8f0', soft: '#f1f5f9', page: '#eef2f7',
+    card: '#ffffff', blue: '#2563eb', green: '#15803d', greenBg: '#ecfdf5', red: '#b91c1c', redBg: '#fef2f2',
+    amber: '#b45309', amberBg: '#fffbeb',
+  };
+  const FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+  const POS = { QB: '#dc2626', RB: '#16a34a', WR: '#2563eb', TE: '#ea580c', PK: '#7c3aed', K: '#7c3aed', DEF: '#475569', Def: '#475569' };
+
+  // MFL's emailMessage (verified 2026-12-04):
+  //  - escapes every "&", so entities like &middot; or &#39; show up literally;
+  //  - garbles non-ASCII characters ("·" arrives as "Â·").
+  // So the email must be plain ASCII with no entities. Raw "&" is fine (MFL escapes it
+  // for us), and "<" only starts a tag when a non-space follows it.
+  const ASCII_MAP = {
+    '‘': "'", '’': "'", '“': '"', '”': '"', '–': '-', '—': '-',
+    '…': '...', '·': '-', '•': '-', '↔': 'and', '→': '->', '←': '<-', ' ': ' ',
+  };
+  const ascii = (s) =>
+    String(s ?? '')
+      .replace(/[‘’“”–—…·•↔→← ]/g, (c) => ASCII_MAP[c])
+      .normalize('NFKD').replace(/[̀-ͯ]/g, '')   // é -> e
+      .replace(/[^\x09\x0A\x0D\x20-\x7E]/g, '')             // drop emoji and anything else
+      .replace(/ {2,}/g, ' ');                              // tidy gaps left by dropped emoji
+  const esc = (s) => ascii(s).replace(/<(?=\S)/g, '< ');   // text content
+  const attr = (s) => ascii(s).replace(/"/g, '%22');       // attribute values (URLs)
+  // Small round separator instead of a "·" character.
+  const DOT = `<span style="display:inline-block;width:3px;height:3px;border-radius:2px;background:#94a3b8;vertical-align:middle;margin:0 7px;"></span>`;
+
+  const EVENTS = {
+    // note: label for the comment MFL stores with the offer (trade COMMENTS field)
+    offer:     { subject: (a) => `New trade offer from ${a}`, head: (a) => `${a} sent you a trade offer`, tag: 'New offer', tagC: C.blue, tagBg: '#eff6ff', note: 'Trade comment' },
+    counter:   { subject: (a) => `${a} countered your trade offer`, head: (a) => `${a} has countered!`, tag: 'Counter-offer', tagC: C.amber, tagBg: C.amberBg, note: 'Counter comment' },
+    accepted:  { subject: (a) => `Trade done: ${a} accepted your offer`, head: (a) => `${a} accepted your trade`, tag: 'Accepted', tagC: C.green, tagBg: C.greenBg, note: 'Trade comment' },
+    declined:  { subject: (a) => `${a} declined your trade offer`, head: (a) => `${a} passed on your offer`, tag: 'Declined', tagC: C.red, tagBg: C.redBg, note: 'Decline comment' },
+    withdrawn: { subject: (a) => `${a} withdrew their trade offer`, head: (a) => `${a} pulled their offer`, tag: 'Withdrawn', tagC: C.mute, tagBg: C.soft, note: 'Trade comment' },
+    message:   { subject: (a) => `${a} sent a message about your trade`, head: (a) => `${a} has something to say about your trade`, tag: 'New message', tagC: C.blue, tagBg: '#eff6ff', note: 'Trade comment' },
+  };
+  const CTA = 'Review Trade';
+  // Light tints for the asset boxes in each column.
+  const TINT = { get: { bg: '#f0fdf4', line: '#bbf7d0' }, give: { bg: '#fef2f2', line: '#fecaca' } };
+
+  // Short phrases for the text shown under the subject line in the inbox.
+  function preheaderFor(d) {
+    const g = (d.trade?.get || []).map((x) => x.name).join(', ');
+    const v = (d.trade?.give || []).map((x) => x.name).join(', ');
+    const last = d.chat?.length ? d.chat[d.chat.length - 1] : null;
+    if (d.event === 'message' && last) return `"${last.text.slice(0, 90)}"`;
+    if (d.event === 'accepted') return `You get ${g}. You give ${v}. Rosters are updated.`;
+    return `You get ${g || 'nothing'} - You give ${v || 'nothing'}`;
+  }
+
+  function assetRows(list, tint) {
+    if (!list || !list.length) {
+      return `<tr><td style="padding:10px 12px;background:${tint.bg};font:14px ${FONT};color:${C.mute};font-style:italic;">Nothing</td></tr>`;
+    }
+    return list.map((a, i) => {
+      const pos = a.pos ? `<span style="display:inline-block;min-width:26px;padding:2px 5px;margin-right:8px;border-radius:4px;background:${POS[a.pos] || C.mute};color:#ffffff;font:700 10px ${FONT};text-align:center;vertical-align:1px;">${esc(a.pos)}</span>` : '';
+      const sub = a.sub || a.team || '';
+      return `<tr><td style="padding:10px 12px;${i ? `border-top:1px solid ${tint.line};` : ''}background:${tint.bg};">
+        <div style="font:600 15px/1.3 ${FONT};color:${C.ink};">${pos}${esc(a.name)}</div>
+        ${sub ? `<div style="font:13px/1.4 ${FONT};color:${C.mute};padding-top:2px;${a.pos ? 'padding-left:42px;' : ''}">${esc(sub)}</div>` : ''}
+      </td></tr>`;
+    }).join('');
+  }
+
+  function tradeBlock(t, noteLabel, actor) {
+    const col = (label, list, color, tint) => `
+      <td class="col" valign="top" width="50%" style="padding:0 6px;">
+        <div style="font:700 11px ${FONT};letter-spacing:.08em;text-transform:uppercase;color:${color};padding:0 2px 6px;">${label}</div>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${tint.line};border-radius:10px;border-collapse:separate;overflow:hidden;background:${tint.bg};">
+          ${assetRows(list, tint)}
+        </table>
+      </td>`;
+    return `
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 -6px;">
+        <tr>${col('You get', t.get, C.green, TINT.get)}${col('You give', t.give, C.red, TINT.give)}</tr>
+      </table>
+      ${t.note ? `
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:16px;">
+        <tr><td style="border-left:3px solid ${C.blue};background:${C.soft};padding:10px 14px;border-radius:0 8px 8px 0;">
+          <div style="font:700 11px ${FONT};letter-spacing:.08em;text-transform:uppercase;color:${C.blue};padding-bottom:4px;">${esc(noteLabel)}<span style="font-weight:400;text-transform:none;letter-spacing:0;color:${C.mute};">${DOT}from ${esc(actor)}</span></div>
+          <div style="font:italic 14px/1.5 ${FONT};color:${C.body};">"${esc(t.note)}"</div>
+        </td></tr>
+      </table>` : ''}`;
+  }
+
+  function chatBlock(d) {
+    const msgs = d.chat || [];
+    if (!msgs.length) return '';
+    const bubbles = msgs.map((m) => {
+      const mine = !!m.mine;
+      const bubble = `
+        <table role="presentation" cellpadding="0" cellspacing="0" align="${mine ? 'right' : 'left'}" style="max-width:82%;">
+          <tr><td style="padding:0 4px 3px;font:12px ${FONT};color:${C.mute};text-align:${mine ? 'right' : 'left'};">
+            <b style="color:${C.body};">${esc(mine ? 'You' : m.from)}</b>${m.time ? `${DOT}${esc(m.time)}` : ''}
+          </td></tr>
+          <tr><td style="background:${mine ? C.blue : C.soft};color:${mine ? '#ffffff' : C.ink};padding:10px 14px;border-radius:${mine ? '14px 14px 4px 14px' : '14px 14px 14px 4px'};font:15px/1.45 ${FONT};">
+            ${esc(m.text).replace(/\n/g, '<br>')}
+          </td></tr>
+        </table>`;
+      return `<tr><td style="padding:6px 0;">${bubble}</td></tr>`;
+    }).join('');
+    return `
+      <tr><td style="padding:28px 28px 0;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${C.ink};border-radius:10px;">
+          <tr>
+            <td style="padding:11px 14px;white-space:nowrap;font:800 14px ${FONT};letter-spacing:.06em;text-transform:uppercase;color:#ffffff;">
+              <span style="display:inline-block;width:8px;height:8px;border-radius:4px;background:#60a5fa;margin-right:8px;vertical-align:1px;"></span>Trade chat
+            </td>
+            <td align="right" style="padding:11px 14px;white-space:nowrap;font:600 13px ${FONT};">
+              ${d.links?.chat ? `<a href="${attr(d.links.chat)}" style="color:#93c5fd;text-decoration:none;">Go to Trade Chat</a>` : ''}
+            </td>
+          </tr>
+        </table>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:8px;">
+          ${bubbles}
+        </table>
+      </td></tr>`;
+  }
+
+  function buildTradeEmail(d) {
+    const ev = EVENTS[d.event] || EVENTS.offer;
+    const subject = ascii(ev.subject(d.actor));
+    const preheader = preheaderFor(d);
+    const t = d.trade || {};
+    // Second subtitle line: expiry (red + bold inside 24 hours) or the outcome.
+    let statusLine = '';
+    if (t.status === 'pending' && t.expires) {
+      const left = t.expiresAt ? t.expiresAt - (d.now || Date.now()) / 1000 : Infinity;
+      const urgent = left > 0 && left <= 86400;
+      const hrs = Math.max(1, Math.round(left / 3600));
+      statusLine = urgent
+        ? `<span style="color:${C.red};font-weight:700;">Offer expires ${esc(t.expires)} (in ${hrs} hour${hrs === 1 ? '' : 's'})</span>`
+        : `Offer expires ${esc(t.expires)}`;
+    } else if (t.status === 'accepted') {
+      statusLine = 'Rosters have been updated';
+    }
+
+    const html = `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark">
+<title>${esc(subject)}</title>
+<style>
+  @media (max-width:620px){ .wrap{width:100%!important} .col{display:block!important;width:100%!important;padding:0 0 14px!important} .px{padding-left:18px!important;padding-right:18px!important} }
+</style></head>
+<body style="margin:0;padding:0;background:${C.page};">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">${esc(preheader)}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${C.page};">
+<tr><td align="center" style="padding:28px 12px;">
+  <table role="presentation" class="wrap" width="600" cellpadding="0" cellspacing="0" style="width:600px;max-width:600px;">
+
+    <tr><td style="padding:0 4px 14px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+        <td style="font:800 13px ${FONT};letter-spacing:.06em;text-transform:uppercase;color:${C.ink};">
+          <span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${C.blue};margin-right:8px;"></span>Trade update
+        </td>
+        <td align="right" style="font:12px ${FONT};color:${C.mute};">${esc(d.league?.name || 'Your league')}</td>
+      </tr></table>
+    </td></tr>
+
+    <tr><td style="background:${C.card};border-radius:16px;border:1px solid ${C.line};text-align:left;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+
+        <tr><td class="px" style="padding:28px 28px 0;">
+          <span style="display:inline-block;padding:4px 10px;border-radius:999px;background:${ev.tagBg};color:${ev.tagC};font:700 12px ${FONT};">${ev.tag}</span>
+          <h1 style="margin:14px 0 6px;text-align:left;font:800 24px/1.25 ${FONT};color:${C.ink};">${esc(ev.head(d.actor))}</h1>
+          <div style="font:14px/1.5 ${FONT};color:${C.mute};">Between ${esc(d.recipient)} and ${esc(d.actor)}</div>
+          ${statusLine ? `<div style="font:14px/1.5 ${FONT};color:${C.mute};">${statusLine}</div>` : ''}
+        </td></tr>
+
+        <tr><td class="px" style="padding:22px 28px 0;">${tradeBlock(t, ev.note, d.actor)}</td></tr>
+
+        ${chatBlock(d)}
+
+        <tr><td class="px" align="center" style="padding:30px 28px 30px;">
+          <table role="presentation" cellpadding="0" cellspacing="0"><tr>
+            <td style="border-radius:10px;background:${C.ink};">
+              <a href="${attr(d.links?.review || d.league?.url || '#')}" style="display:inline-block;padding:14px 28px;font:700 15px ${FONT};color:#ffffff;text-decoration:none;border-radius:10px;">${CTA}</a>
+            </td>
+          </tr></table>
+          ${t.status === 'pending' ? `<div style="padding-top:10px;font:12px ${FONT};color:${C.mute};">Accept, decline or counter from the Trades button on any league page.</div>` : ''}
+        </td></tr>
+
+      </table>
+    </td></tr>
+
+    <tr><td style="padding:18px 8px 0;font:12px/1.6 ${FONT};color:${C.mute};text-align:center;">
+      Sent through MyFantasyLeague to the email on file for your franchise.
+    </td></tr>
+
+  </table>
+</td></tr>
+</table>
+</body></html>`;
+
+    const line = (list) => (list && list.length ? list.map((a) => `  - ${a.name}${a.pos ? ` (${a.pos}${a.team ? `, ${a.team}` : ''})` : a.sub ? ` (${a.sub})` : ''}`).join('\n') : '  - Nothing');
+    const text = [
+      `${d.league?.name || ''} - Trade update`,
+      '',
+      ev.head(d.actor),
+      statusLine.replace(/<[^>]+>/g, '').replace(/&[a-z]+;/g, ''),
+      '',
+      'YOU GET',
+      line(t.get),
+      '',
+      'YOU GIVE',
+      line(t.give),
+      t.note ? `\n${ev.note.toUpperCase()} (from ${d.actor})\n  "${t.note}"` : '',
+      d.chat?.length ? '\nTRADE CHAT' : '',
+      ...(d.chat || []).map((m) => `  ${m.mine ? 'You' : m.from}${m.time ? ` (${m.time})` : ''}: ${m.text}`),
+      '',
+      `${CTA}: ${d.links?.review || d.league?.url || ''}`,
+    ].filter((x) => x !== null).join('\n').replace(/\n{3,}/g, '\n\n');
+
+    // MFL appears to strip HTML comments greedily (from the first "<!--" to the last "-->"),
+    // which once wiped out the whole trade card. Never send comments, and collapse
+    // whitespace between tags to keep the body small.
+    const safeHtml = html.replace(/<!--[\s\S]*?-->/g, '').replace(/>\s+</g, '><');
+    return { subject, preheader, html: safeHtml, text };
+  }
+
+  root.MFLXEmail = { buildTradeEmail, EVENTS: Object.keys(EVENTS) };
+  if (typeof module !== 'undefined' && module.exports) module.exports = root.MFLXEmail;
+})(typeof window !== 'undefined' ? window : globalThis);

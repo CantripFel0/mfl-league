@@ -1,0 +1,50 @@
+# mfl-league
+
+Add-ons for a MyFantasyLeague league. See [DESIGN.md](DESIGN.md) for the plan and the
+MFL behaviour we've verified.
+
+## What's here
+| Path | What it is |
+|---|---|
+| `src/mfl-trades.js` | Trade panel: floating **Trades** button, offer cards, Accept / Decline / Counter / Withdraw, plus email alerts |
+| `src/email-template.js` | Trade email template (ASCII-only HTML that survives MFL's mail system) |
+| `dist/mfl-league.js` | **The file the league loads.** Both sources combined by `node build.js` |
+| `preview/email-preview.html` | Preview of every email type, desktop and phone |
+| `build.js` | Builds `dist/mfl-league.js` |
+
+## What the panel does
+- Shows the logged-in owner's pending trades, with a badge and a banner for new offers.
+- Accept, decline (with a note), counter (roster picker), or withdraw, with no page reloads.
+- Emails the other team through MFL's own email (`emailMessage`) when an offer is made,
+  countered, accepted, declined or withdrawn. MFL sends to the franchise email in
+  Commissioner Setup > Franchise Setup; this code never sees an address.
+- Email "Review Trade" links (`#mflx-trade=<id>`) open the panel on that trade.
+
+## Build
+```powershell
+node build.js
+```
+Commit `dist/mfl-league.js` along with the source changes.
+
+## Install on a league (commissioner)
+1. Host `dist/mfl-league.js` at an HTTPS URL. GitHub Pages works once the repo is public.
+2. Add to the league (exact MFL spot to be confirmed; a Home Page Message is the candidate):
+   ```html
+   <script src="https://YOUR-HOST/mfl-league.js" defer></script>
+   ```
+3. **Test league only:** let the commissioner act as any team:
+   ```html
+   <script>window.MFLX_CONFIG = { devImpersonate: true };</script>
+   ```
+   Never enable this on the real league.
+4. To turn emails off: `window.MFLX_CONFIG = { emails: false }`.
+
+## Local testing
+Run the `mfl-league-preview` launch config (serves this folder on http://localhost:8766).
+On a league page, logged in, load the build from the console:
+```js
+window.MFLX_CONFIG = { devImpersonate: true };
+const s = document.createElement('script');
+s.src = 'http://localhost:8766/dist/mfl-league.js?' + Date.now();
+document.head.appendChild(s);
+```

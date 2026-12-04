@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Trade email preview</title>
+<style>
+  body{margin:0;font:14px system-ui,sans-serif;background:#cbd5e1}
+  header{position:sticky;top:0;background:#0f172a;color:#fff;padding:10px 16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;z-index:1}
+  header b{margin-right:8px}
+  button{border:0;border-radius:8px;padding:6px 12px;background:#1e293b;color:#cbd5e1;cursor:pointer;font:inherit}
+  button.on{background:#2563eb;color:#fff}
+  .meta{background:#fff;margin:16px auto 0;max-width:640px;border-radius:10px;padding:10px 14px;color:#334155}
+  .meta div{margin:2px 0} .meta span{color:#64748b;display:inline-block;width:80px}
+  .frames{display:flex;gap:24px;justify-content:center;padding:16px;flex-wrap:wrap}
+  iframe{border:0;background:#fff;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.15)}
+  .lbl{text-align:center;color:#334155;font-weight:600;margin-bottom:6px}
+</style></head>
+<body>
+<header><b>Trade email preview</b><span id="tabs"></span></header>
+<div class="meta" id="meta"></div>
+<div class="frames">
+  <div><div class="lbl">Desktop</div><iframe id="desk" width="680" height="1100"></iframe></div>
+  <div><div class="lbl">Phone</div><iframe id="phone" width="375" height="1100"></iframe></div>
+</div>
+<script src="../src/email-template.js"></script>
+<script>
+  const league = { name: 'DevelopmentLeague', url: 'https://www43.myfantasyleague.com/2025/home/18912' };
+  const links = {
+    review: league.url + '#mflx-trade',
+    chat: league.url + '#mflx-chat',
+  };
+  const addison = { name: 'Jordan Addison', pos: 'WR', team: 'MIN' };
+  const higgins = { name: 'Tee Higgins', pos: 'WR', team: 'CIN' };
+  const brown = { name: 'A.J. Brown', pos: 'WR', team: 'PHI' };
+  const pick = { name: '2026 2nd round', sub: "Draft pick · Franchise 2's" };
+  const chat = [
+    { from: 'Franchise 2', text: 'Higgins is a WR1 when healthy. Addison alone is light.', time: 'Tue 7:42 PM' },
+    { from: 'Franchise 1', mine: true, text: "He's never healthy though 😅 What would it take?", time: 'Tue 7:51 PM' },
+    { from: 'Franchise 2', text: 'Add your 2026 2nd and it is done.', time: 'Tue 8:03 PM' },
+  ];
+  // Counter + message samples expire in 9 hours to show the red "urgent" style.
+  const soon = Math.floor(Date.now() / 1000) + 9 * 3600;
+  const soonText = new Date(soon * 1000).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const samples = {
+    offer: { event: 'offer', actor: 'Franchise 2', recipient: 'Franchise 1',
+      trade: { get: [higgins], give: [addison], note: 'Addison for Higgins, straight up?', expires: 'Fri, Dec 11 at 1:00 PM ET', status: 'pending' } },
+    counter: { event: 'counter', actor: 'Franchise 2', recipient: 'Franchise 1',
+      trade: { get: [higgins], give: [addison, pick], note: 'Throw in the 2nd and we have a deal.', expires: soonText, expiresAt: soon, status: 'pending' },
+      chat, chatTotal: 7 },
+    message: { event: 'message', actor: 'Franchise 2', recipient: 'Franchise 1',
+      trade: { get: [higgins], give: [addison, pick], expires: soonText, expiresAt: soon, status: 'pending' },
+      chat: [...chat, { from: 'Franchise 2', text: 'Clock is ticking — I have another offer on Higgins.', time: 'Wed 9:15 AM' }], chatTotal: 8 },
+    accepted: { event: 'accepted', actor: 'Franchise 2', recipient: 'Franchise 1',
+      trade: { get: [higgins], give: [addison, pick], status: 'accepted' }, chat: chat.slice(-1), chatTotal: 8 },
+    declined: { event: 'declined', actor: 'Franchise 2', recipient: 'Franchise 1',
+      trade: { get: [higgins, brown], give: [addison], note: 'Roster limit says no, sorry.', status: 'declined' } },
+    withdrawn: { event: 'withdrawn', actor: 'Franchise 2', recipient: 'Franchise 1',
+      trade: { get: [higgins], give: [addison], status: 'withdrawn' } },
+  };
+  function show(key) {
+    const e = MFLXEmail.buildTradeEmail({ league, links, ...samples[key] });
+    document.getElementById('desk').srcdoc = e.html;
+    document.getElementById('phone').srcdoc = e.html;
+    document.getElementById('meta').innerHTML =
+      `<div><span>Subject</span><b>${e.subject}</b></div><div><span>Preview</span>${e.preheader}</div>`;
+    document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.k === key));
+    location.hash = key;
+  }
+  document.getElementById('tabs').innerHTML = Object.keys(samples).map((k) => `<button data-k="${k}">${k}</button>`).join('');
+  document.querySelectorAll('#tabs button').forEach((b) => (b.onclick = () => show(b.dataset.k)));
+  show(samples[location.hash.slice(1)] ? location.hash.slice(1) : 'counter');
+</script>
+</body></html>

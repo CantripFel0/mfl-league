@@ -1,0 +1,610 @@
+/*!
+ * MFL Trade Panel — floating trade inbox for MyFantasyLeague league pages.
+ * Shows pending trades for the logged-in owner and lets them accept, decline,
+ * counter or withdraw without leaving the page. Runs entirely as the logged-in
+ * owner through MFL's own export/import API; stores no credentials.
+ *
+ * Config (optional, set before this script loads):
+ *   window.MFLX_CONFIG = {
+ *     pollSeconds: 60,        // how often to check again while the tab is visible
+ *     devImpersonate: false,  // commissioner may act as any franchise (test leagues only)
+ *     emails: true,           // email the other team through MFL (needs email-template.js)
+ *   };
+ */
+(function () {
+  'use strict';
+  if (window.__mflxTrades) return;
+  window.__mflxTrades = true;
+
+  const CFG = Object.assign({ pollSeconds: 60, devImpersonate: false, emails: true }, window.MFLX_CONFIG || {});
+  const YEAR = String(window.year || (location.pathname.match(/\/(\d{4})\//) || [])[1] || new Date().getFullYear());
+  const LEAGUE = String(
+    window.league_id ||
+      new URLSearchParams(location.search).get('L') ||
+      (location.pathname.match(/\/\d{4}\/[^/]+\/(\d+)/) || [])[1] ||
+      ''
+  );
+  if (!LEAGUE) return;
+
+  const NS = 'mflx';
+  const LS_SEEN = `${NS}:seen:${LEAGUE}`;
+  const LS_ACTAS = `${NS}:actAs:${LEAGUE}`;
+
+  // ---------- small helpers ----------
+  const arr = (x) => (x == null ? [] : Array.isArray(x) ? x : [x]);
+  const esc = (s) =>
+    String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const el = (html) => {
+    const t = document.createElement('template');
+    t.innerHTML = html.trim();
+    return t.content.firstElementChild;
+  };
+  const splitIds = (s) => String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
+  const loadJSON = (k, d) => {
+    try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; }
+  };
+  const saveJSON = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+
+  // ---------- MFL API ----------
+  async function exportJSON(type, params = {}) {
+    const qs = new URLSearchParams({ TYPE: type, L: LEAGUE, JSON: '1', ...params });
+    const r = await fetch(`/${YEAR}/export?${qs}`, { credentials: 'include', cache: 'no-store' });
+    if (!r.ok) throw new Error(`MFL ${type}: HTTP ${r.status}`);
+    const j = await r.json();
+    if (j.error) throw new Error(j.error.$t || JSON.stringify(j.error));
+    return j;
+  }
+
+  async function importCall(type, params) {
+    const body = new URLSearchParams({ TYPE: type, L: LEAGUE, ...params });
+    const r = await fetch(`/${YEAR}/import`, { method: 'POST', credentials: 'include', body });
+    const txt = await r.text();
+    const err = txt.match(/<error[^>]*>([\s\S]*?)<\/error>/i);
+    if (!r.ok || err) throw new Error(err ? err[1].replace(/<[^>]+>/g, '').trim() : `HTTP ${r.status}`);
+    return txt;
+  }
+
+  // ---------- who is viewing ----------
+  // MFL league pages set a global `franchise_id` for the logged-in user:
+  // the owner's franchise, or '0000' while acting as commissioner.
+  // (Menu links are no help: a commissioner's menu links to every franchise.)
+  function detectFranchise() {
+    const v = String(window.franchise_id ?? '');
+    return /^\d{4}$/.test(v) ? v : null;
+  }
+
+  const isLoggedIn = () => !/Guest\s*\(Login\)/i.test(document.querySelector('.pageheader')?.textContent || '');
+
+  // ---------- data ----------
+  const state = {
+    me: null,        // franchise id we act as
+    realMe: null,    // franchise id detected for the login
+    isCommish: false,
+    franchises: {},  // id -> { name, icon }
+    players: {},     // id -> { name, pos, team }
+    trades: [],
+    open: false,
+    busy: false,
+    error: null,
+    seen: new Set(loadJSON(LS_SEEN, [])),
+  };
+
+  async function loadFranchises() {
+    const j = await exportJSON('league');
+    state.leagueName = j.league?.name || '';
+    for (const f of arr(j.league?.franchises?.franchise)) {
+      state.franchises[f.id] = { name: f.name || `Franchise ${+f.id}`, icon: f.icon || f.logo || '' };
+    }
+  }
+
+  async function loadPlayers(ids) {
+    const need = ids.filter((id) => /^\d+$/.test(id) && !state.players[id]);
+    if (!need.length) return;
+    for (let i = 0; i < need.length; i += 100) {
+      const j = await exportJSON('players', { PLAYERS: need.slice(i, i + 100).join(',') });
+      for (const p of arr(j.players?.player)) {
+        const [last, first] = String(p.name || '').split(', ');
+        state.players[p.id] = { name: first ? `${first} ${last}` : p.name, pos: p.position || '', team: p.team || '' };
+      }
+    }
+  }
+
+  function actAsParams() {
+    return state.isCommish && CFG.devImpersonate && state.me && state.me !== state.realMe ? { FRANCHISE_ID: state.me } : {};
+  }
+
+  async function loadTrades() {
+    const params = state.isCommish && CFG.devImpersonate ? { FRANCHISE_ID: state.me } : {};
+    const j = await exportJSON('pendingTrades', params);
+    const trades = arr(j.pendingTrades?.pendingTrade).map((t) => ({
+      id: t.trade_id,
+      from: t.offeringteam,
+      to: t.offeredto,
+      giveUp: splitIds(t.will_give_up),   // assets the offering team gives
+      receive: splitIds(t.will_receive), // assets the offering team gets
+      comments: t.comments || '',
+      expires: +t.expires || 0,
+      timestamp: +t.timestamp || 0,
+    }));
+    await loadPlayers(trades.flatMap((t) => [...t.giveUp, ...t.receive]));
+    state.trades = trades.sort((a, b) => b.timestamp - a.timestamp);
+  }
+
+  // ---------- formatting ----------
+  const teamName = (id) => state.franchises[id]?.name || `Franchise ${+id}`;
+  const ordinal = (n) => {
+    const s = ['th', 'st', 'nd', 'rd'], v = n % 100;
+    return n + (s[(v - 20) % 10] || s[v] || s[0]);
+  };
+
+  function assetLabel(a) {
+    let m;
+    if ((m = a.match(/^DP_(\d+)_(\d+)$/))) return { main: `${YEAR} pick ${+m[1] + 1}.${String(+m[2] + 1).padStart(2, '0')}`, sub: 'Draft pick' };
+    if ((m = a.match(/^FP_(\d{4})_(\d{4})_(\d+)$/)))
+      return { main: `${m[2]} ${ordinal(+m[3])} round`, sub: `Draft pick · ${teamName(m[1])}'s` };
+    if ((m = a.match(/^BB_([\d.]+)$/))) return { main: `$${(+m[1]).toFixed(2)}`, sub: 'Blind-bid dollars' };
+    const p = state.players[a];
+    return p ? { main: p.name, sub: [p.pos, p.team].filter(Boolean).join(' · ') } : { main: `Player #${a}`, sub: '' };
+  }
+
+  function assetList(ids) {
+    if (!ids.length) return `<li class="${NS}-asset ${NS}-muted">Nothing</li>`;
+    return ids
+      .map((a) => {
+        const l = assetLabel(a);
+        return `<li class="${NS}-asset"><span>${esc(l.main)}</span>${l.sub ? `<small>${esc(l.sub)}</small>` : ''}</li>`;
+      })
+      .join('');
+  }
+
+  function timeLeft(ts) {
+    if (!ts) return '';
+    const s = ts - Date.now() / 1000;
+    if (s <= 0) return 'expired';
+    const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600);
+    return d ? `expires in ${d}d ${h}h` : h ? `expires in ${h}h` : 'expires within the hour';
+  }
+
+  function ago(ts) {
+    if (!ts) return '';
+    const s = Date.now() / 1000 - ts;
+    if (s < 3600) return `${Math.max(1, Math.round(s / 60))}m ago`;
+    if (s < 86400) return `${Math.round(s / 3600)}h ago`;
+    return `${Math.round(s / 86400)}d ago`;
+  }
+
+  const incoming = () => state.trades.filter((t) => t.to === state.me);
+  const outgoing = () => state.trades.filter((t) => t.from === state.me);
+
+  // ---------- email notifications ----------
+  // Sent through MFL's own emailMessage import, so MFL looks up the franchise email
+  // (Commissioner Setup > Franchise Setup). We never see or store any address.
+  const LS_NOTIFIED = `${NS}:notified:${LEAGUE}`;
+  const LS_SINCE = `${NS}:since:${LEAGUE}`;
+  const notified = new Set(loadJSON(LS_NOTIFIED, []));
+  const markNotified = (key) => { notified.add(key); saveJSON(LS_NOTIFIED, [...notified].slice(-300)); };
+
+  function emailAsset(a) {
+    const p = state.players[a];
+    if (p) return { name: p.name, pos: p.pos, team: p.team };
+    const l = assetLabel(a);
+    return { name: l.main, sub: l.sub };
+  }
+  // MFL runs on Eastern time, so show expiry in ET for everyone.
+  const expiresText = (ts) => ts
+    ? new Date(ts * 1000).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }) + ' ET'
+    : '';
+  const homeUrl = () => `${location.origin}/${YEAR}/home/${LEAGUE}`;
+  const tradeLink = (id) => `${homeUrl()}#mflx-trade=${id}`;
+
+  // `to` gets the email; `get`/`give` are asset ids from the recipient's side.
+  // Never throws: a failed email must not undo or block the trade action.
+  async function sendTradeEmail({ event, to, get, give, note, trade }) {
+    if (!CFG.emails || !window.MFLXEmail || !to || to === '0000' || to === state.me) return;
+    try {
+      const status = { accepted: 'accepted', declined: 'declined', withdrawn: 'withdrawn' }[event] || 'pending';
+      const e = window.MFLXEmail.buildTradeEmail({
+        league: { name: state.leagueName, url: homeUrl() },
+        event,
+        actor: teamName(state.me),
+        recipient: teamName(to),
+        trade: {
+          get: get.map(emailAsset), give: give.map(emailAsset), note: note || '',
+          status, expires: expiresText(trade?.expires), expiresAt: trade?.expires || 0,
+        },
+        links: { review: trade?.id && status === 'pending' ? tradeLink(trade.id) : homeUrl() },
+      });
+      await importCall('emailMessage', { SEND_TO: to, SUBJECT: e.subject, BODY: e.html });
+    } catch (err) {
+      console.warn('[mflx] email failed', err);
+      toast(`Couldn't email ${teamName(to)}: ${err.message}`);
+    }
+  }
+
+  // Offers made on MFL's own trade page don't pass through the panel. Email them the
+  // first time the offering team's panel sees them. Only offers made after this
+  // browser first ran the panel count, so installing it doesn't resend old offers.
+  async function announceNewOffers() {
+    if (!CFG.emails || !window.MFLXEmail) return;
+    const sinceKey = `${LS_SINCE}:${state.me}`;
+    let since = +localStorage.getItem(sinceKey);
+    if (!since) { since = Math.floor(Date.now() / 1000) - 600; localStorage.setItem(sinceKey, String(since)); }
+    for (const t of outgoing()) {
+      const key = `offer:${t.id}`;
+      if (notified.has(key) || t.timestamp < since) continue;
+      markNotified(key); // mark first so two open tabs don't both send
+      await sendTradeEmail({ event: 'offer', to: t.to, get: t.giveUp, give: t.receive, note: t.comments, trade: t });
+    }
+  }
+
+  // ---------- UI ----------
+  const CSS = `
+  .${NS}-root{--a:#2563eb;--a2:#1d4ed8;--ok:#16a34a;--bad:#dc2626;--bg:#fff;--fg:#0f172a;--mut:#64748b;--line:#e2e8f0;--soft:#f8fafc;
+    font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--fg)}
+  .${NS}-root *{box-sizing:border-box}
+  .${NS}-root ul,.${NS}-root li{margin:0;padding:0;list-style:none;text-indent:0}
+  .${NS}-root h2,.${NS}-root h4,.${NS}-root p{text-transform:none}
+  .${NS}-fab{position:fixed;right:20px;bottom:20px;z-index:2147483000;height:52px;padding:0 18px 0 14px;border:0;border-radius:26px;
+    background:var(--fg);color:#fff;display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer;
+    box-shadow:0 8px 24px rgba(15,23,42,.25);transition:transform .15s}
+  .${NS}-fab:hover{transform:translateY(-2px)}
+  .${NS}-fab svg{width:22px;height:22px}
+  .${NS}-badge{min-width:20px;height:20px;border-radius:10px;background:var(--bad);color:#fff;font-size:12px;font-weight:700;
+    display:inline-flex;align-items:center;justify-content:center;padding:0 6px}
+  .${NS}-banner{position:fixed;top:52px;left:50%;transform:translateX(-50%);z-index:2147483001;background:var(--fg);color:#fff;
+    border-radius:12px;padding:10px 10px 10px 16px;display:flex;align-items:center;gap:12px;box-shadow:0 10px 30px rgba(15,23,42,.3);
+    max-width:calc(100vw - 24px);animation:${NS}-drop .25s ease-out}
+  @keyframes ${NS}-drop{from{opacity:0;transform:translate(-50%,-12px)}}
+  .${NS}-banner b{color:#93c5fd}
+  .${NS}-drawer{position:fixed;top:0;right:0;bottom:0;width:400px;max-width:100vw;z-index:2147483002;background:var(--soft);
+    border-left:1px solid var(--line);box-shadow:-12px 0 40px rgba(15,23,42,.18);display:flex;flex-direction:column;
+    transform:translateX(105%);transition:transform .22s ease}
+  .${NS}-drawer.${NS}-open{transform:none}
+  .${NS}-head{padding:16px 18px;background:var(--bg);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}
+  .${NS}-head h2{all:unset;font-size:17px;font-weight:700;flex:1}
+  .${NS}-x{all:unset;cursor:pointer;width:32px;height:32px;border-radius:8px;display:grid;place-items:center;color:var(--mut);font-size:20px}
+  .${NS}-x:hover{background:var(--soft)}
+  .${NS}-actas{padding:8px 18px;background:#fef3c7;border-bottom:1px solid #fde68a;font-size:12px;display:flex;gap:8px;align-items:center}
+  .${NS}-actas select{font:inherit;padding:2px 4px}
+  .${NS}-body{flex:1;overflow:auto;padding:14px}
+  .${NS}-sec{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin:6px 4px 8px}
+  .${NS}-card{background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+  .${NS}-card.${NS}-new{border-color:var(--a);box-shadow:0 0 0 3px rgba(37,99,235,.12)}
+  .${NS}-ctop{display:flex;justify-content:space-between;gap:8px;margin-bottom:10px}
+  .${NS}-ctop strong{font-size:15px}
+  .${NS}-meta{font-size:12px;color:var(--mut);text-align:right;white-space:nowrap}
+  .${NS}-cols{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .${NS}-col h4{all:unset;display:block;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px}
+  .${NS}-get h4{color:var(--ok)} .${NS}-give h4{color:var(--bad)}
+  .${NS}-col ul{list-style:none;margin:0;padding:0}
+  .${NS}-root .${NS}-asset{padding:5px 0;border-bottom:1px dashed var(--line)}
+  .${NS}-asset:last-child{border-bottom:0}
+  .${NS}-asset span{display:block;font-weight:600}
+  .${NS}-asset small{color:var(--mut);font-size:12px}
+  .${NS}-muted{color:var(--mut)}
+  .${NS}-note{margin-top:10px;padding:8px 10px;background:var(--soft);border-radius:8px;font-style:italic;color:#334155}
+  .${NS}-acts{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+  .${NS}-btn{all:unset;cursor:pointer;padding:8px 14px;border-radius:9px;font-weight:600;font-size:13px;border:1px solid var(--line);background:var(--bg)}
+  .${NS}-btn:hover{background:var(--soft)}
+  .${NS}-btn[disabled]{opacity:.5;pointer-events:none}
+  .${NS}-ok{background:var(--ok);border-color:var(--ok);color:#fff} .${NS}-ok:hover{background:#15803d}
+  .${NS}-bad{color:var(--bad)} .${NS}-badfill{background:var(--bad);border-color:var(--bad);color:#fff}
+  .${NS}-pri{background:var(--a);border-color:var(--a);color:#fff} .${NS}-pri:hover{background:var(--a2)}
+  .${NS}-confirm{margin-top:12px;padding:10px;border-radius:10px;background:var(--soft);border:1px solid var(--line)}
+  .${NS}-confirm p{margin:0 0 8px}
+  .${NS}-confirm textarea,.${NS}-counter textarea{width:100%;min-height:54px;font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px;resize:vertical}
+  .${NS}-empty{text-align:center;color:var(--mut);padding:40px 20px}
+  .${NS}-err{background:#fef2f2;color:#991b1b;border:1px solid #fecaca;padding:10px;border-radius:10px;margin-bottom:12px}
+  .${NS}-counter .${NS}-cols{max-height:340px;overflow:auto}
+  .${NS}-pick{display:flex;gap:8px;align-items:flex-start;padding:5px 2px;border-bottom:1px dashed var(--line);cursor:pointer}
+  .${NS}-pick input{margin-top:3px}
+  .${NS}-pick span{display:block;font-weight:600;font-size:13px}
+  .${NS}-pick small{color:var(--mut);font-size:11px}
+  .${NS}-toast{position:fixed;bottom:84px;right:20px;z-index:2147483003;background:var(--fg);color:#fff;padding:10px 14px;border-radius:10px;
+    box-shadow:0 8px 24px rgba(15,23,42,.25);animation:${NS}-drop .2s}
+  @media (max-width:600px){.${NS}-drawer{width:100vw}.${NS}-fab span.${NS}-lbl{display:none}}
+  `;
+
+  const ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h13l-4-4M17 17H4l4 4"/></svg>`;
+
+  let root, fab, drawer, body, banner;
+
+  function mount() {
+    document.head.appendChild(el(`<style id="${NS}-style">${CSS}</style>`));
+    root = el(`<div class="${NS}-root"></div>`);
+    fab = el(`<button class="${NS}-fab" aria-label="Trades">${ICON}<span class="${NS}-lbl">Trades</span></button>`);
+    drawer = el(`<aside class="${NS}-drawer" aria-label="Trades panel">
+      <div class="${NS}-head"><h2>Trades</h2><button class="${NS}-x ${NS}-refresh" title="Refresh">&#x21bb;</button><button class="${NS}-x ${NS}-close" title="Close">&times;</button></div>
+      <div class="${NS}-actas-slot"></div>
+      <div class="${NS}-body"></div></aside>`);
+    body = drawer.querySelector(`.${NS}-body`);
+    root.append(fab, drawer);
+    document.body.appendChild(root);
+
+    fab.onclick = () => toggle(true);
+    drawer.querySelector(`.${NS}-close`).onclick = () => toggle(false);
+    drawer.querySelector(`.${NS}-refresh`).onclick = () => refresh(true);
+    document.addEventListener('keydown', (e) => e.key === 'Escape' && state.open && toggle(false));
+  }
+
+  function toggle(open) {
+    state.open = open;
+    drawer.classList.toggle(`${NS}-open`, open);
+    if (open) {
+      hideBanner();
+      render();
+      // mark incoming as seen shortly after opening, so the highlight is visible first
+      setTimeout(() => { incoming().forEach((t) => state.seen.add(t.id)); saveJSON(LS_SEEN, [...state.seen]); renderFab(); }, 1500);
+    }
+  }
+
+  function toast(msg) {
+    const t = el(`<div class="${NS}-toast">${esc(msg)}</div>`);
+    root.appendChild(t);
+    setTimeout(() => t.remove(), 3500);
+  }
+
+  function renderFab() {
+    const n = incoming().length;
+    const unseen = incoming().filter((t) => !state.seen.has(t.id)).length;
+    fab.querySelector(`.${NS}-badge`)?.remove();
+    if (n) fab.appendChild(el(`<span class="${NS}-badge" title="${unseen} new">${n}</span>`));
+  }
+
+  function showBanner() {
+    const fresh = incoming().filter((t) => !state.seen.has(t.id));
+    if (!fresh.length || state.open) return hideBanner();
+    const t = fresh[0];
+    const text = fresh.length === 1
+      ? `<b>${esc(teamName(t.from))}</b> sent you a trade offer`
+      : `You have <b>${fresh.length} new trade offers</b>`;
+    hideBanner();
+    banner = el(`<div class="${NS}-banner" role="status"><span>${text}</span>
+      <button class="${NS}-btn ${NS}-pri">View</button><button class="${NS}-x" style="color:#cbd5e1" title="Dismiss">&times;</button></div>`);
+    banner.querySelector(`.${NS}-pri`).onclick = () => toggle(true);
+    banner.querySelector(`.${NS}-x`).onclick = () => {
+      fresh.forEach((x) => state.seen.add(x.id));
+      saveJSON(LS_SEEN, [...state.seen]);
+      hideBanner();
+    };
+    root.appendChild(banner);
+  }
+  function hideBanner() { banner?.remove(); banner = null; }
+
+  function renderActAs() {
+    const slot = drawer.querySelector(`.${NS}-actas-slot`);
+    if (!(state.isCommish && CFG.devImpersonate)) { slot.innerHTML = ''; return; }
+    const opts = Object.keys(state.franchises).sort()
+      .map((id) => `<option value="${id}" ${id === state.me ? 'selected' : ''}>${esc(teamName(id))}</option>`).join('');
+    slot.innerHTML = `<div class="${NS}-actas">Dev mode &middot; acting as <select>${opts}</select></div>`;
+    slot.querySelector('select').onchange = (e) => {
+      state.me = e.target.value;
+      localStorage.setItem(LS_ACTAS, state.me);
+      refresh(true);
+    };
+  }
+
+  function cardHTML(t) {
+    const inc = t.to === state.me;
+    const other = inc ? t.from : t.to;
+    // From my side: incoming → I get their giveUp; outgoing → I get what I asked to receive.
+    const get = inc ? t.giveUp : t.receive;
+    const give = inc ? t.receive : t.giveUp;
+    const isNew = inc && !state.seen.has(t.id);
+    const acts = inc
+      ? `<button class="${NS}-btn ${NS}-ok" data-act="accept">Accept</button>
+         <button class="${NS}-btn ${NS}-bad" data-act="reject">Decline</button>
+         <button class="${NS}-btn" data-act="counter">Counter</button>`
+      : `<button class="${NS}-btn ${NS}-bad" data-act="revoke">Withdraw offer</button>`;
+    return `<div class="${NS}-card ${isNew ? `${NS}-new` : ''}" data-id="${esc(t.id)}">
+      <div class="${NS}-ctop"><strong>${inc ? 'From' : 'To'} ${esc(teamName(other))}</strong>
+        <div class="${NS}-meta">${esc(ago(t.timestamp))}<br>${esc(timeLeft(t.expires))}</div></div>
+      <div class="${NS}-cols">
+        <div class="${NS}-col ${NS}-get"><h4>You get</h4><ul>${assetList(get)}</ul></div>
+        <div class="${NS}-col ${NS}-give"><h4>You give</h4><ul>${assetList(give)}</ul></div>
+      </div>
+      ${t.comments ? `<div class="${NS}-note">&ldquo;${esc(t.comments)}&rdquo;</div>` : ''}
+      <div class="${NS}-acts">${acts}</div>
+      <div class="${NS}-slot"></div>
+    </div>`;
+  }
+
+  // force=false (background check): leave the list alone while a confirm,
+  // decline note or counter form is open, so the owner's input isn't wiped.
+  // Background checks also skip the redraw when nothing changed, so a click
+  // that is in progress never lands on a button that was just replaced.
+  let lastSig = '';
+  function render(force = true) {
+    renderFab();
+    if (!state.open) return renderActAs();
+    if (!force && body.querySelector(`.${NS}-slot[data-open]:not([data-open=""])`)) return;
+    const sig = JSON.stringify([state.me, state.error, state.trades]);
+    if (!force && sig === lastSig) return;
+    lastSig = sig;
+    renderActAs();
+    const inc = incoming(), out = outgoing();
+    let html = state.error ? `<div class="${NS}-err">${esc(state.error)}</div>` : '';
+    if (!inc.length && !out.length) {
+      html += `<div class="${NS}-empty">No pending trades.<br><br>
+        <a class="${NS}-btn" href="/${YEAR}/options?L=${LEAGUE}&O=05">Propose a trade on MFL</a></div>`;
+    } else {
+      if (inc.length) html += `<div class="${NS}-sec">Offers to you (${inc.length})</div>` + inc.map(cardHTML).join('');
+      if (out.length) html += `<div class="${NS}-sec">Your offers (${out.length})</div>` + out.map(cardHTML).join('');
+    }
+    body.innerHTML = html;
+    body.querySelectorAll(`.${NS}-card`).forEach((card) => {
+      const t = state.trades.find((x) => x.id === card.dataset.id);
+      card.querySelectorAll('[data-act]').forEach((b) => (b.onclick = () => openAction(card, t, b.dataset.act)));
+    });
+  }
+
+  function setCardBusy(card, busy) {
+    card.querySelectorAll('button').forEach((b) => (b.disabled = busy));
+  }
+
+  function openAction(card, t, act) {
+    const slot = card.querySelector(`.${NS}-slot`);
+    if (slot.dataset.open === act) { slot.innerHTML = ''; slot.dataset.open = ''; return; }
+    slot.dataset.open = act;
+    if (act === 'counter') return openCounter(card, slot, t);
+
+    const other = teamName(t.to === state.me ? t.from : t.to);
+    const cfg = {
+      accept: { q: `Accept this trade with <b>${esc(other)}</b>? Rosters update immediately.`, btn: 'Yes, accept', cls: `${NS}-ok`, note: false },
+      reject: { q: `Decline this offer from <b>${esc(other)}</b>?`, btn: 'Decline offer', cls: `${NS}-badfill`, note: true },
+      revoke: { q: `Withdraw your offer to <b>${esc(other)}</b>?`, btn: 'Withdraw', cls: `${NS}-badfill`, note: false },
+    }[act];
+    slot.innerHTML = `<div class="${NS}-confirm"><p>${cfg.q}</p>
+      ${cfg.note ? `<textarea placeholder="Optional note to ${esc(other)}"></textarea>` : ''}
+      <div class="${NS}-acts" style="margin-top:0"><button class="${NS}-btn ${cfg.cls}" data-go>${cfg.btn}</button>
+      <button class="${NS}-btn" data-cancel>Cancel</button></div></div>`;
+    slot.querySelector('[data-cancel]').onclick = () => { slot.innerHTML = ''; slot.dataset.open = ''; };
+    slot.querySelector('[data-go]').onclick = async () => {
+      const note = slot.querySelector('textarea')?.value.trim() || '';
+      setCardBusy(card, true);
+      try {
+        await importCall('tradeResponse', { TRADE_ID: t.id, RESPONSE: act, ...(note ? { COMMENTS: note } : {}), ...actAsParams() });
+        toast({ accept: 'Trade accepted 🎉', reject: 'Offer declined', revoke: 'Offer withdrawn' }[act]);
+        // Tell the other team. The offering team gets t.receive and gives t.giveUp.
+        if (act === 'accept') sendTradeEmail({ event: 'accepted', to: t.from, get: t.receive, give: t.giveUp, trade: t });
+        if (act === 'reject') sendTradeEmail({ event: 'declined', to: t.from, get: t.receive, give: t.giveUp, note, trade: t });
+        if (act === 'revoke') sendTradeEmail({ event: 'withdrawn', to: t.to, get: t.giveUp, give: t.receive, trade: t });
+        await refresh(true);
+      } catch (e) {
+        setCardBusy(card, false);
+        slot.insertAdjacentHTML('afterbegin', `<div class="${NS}-err">${esc(e.message)}</div>`);
+      }
+    };
+  }
+
+  async function openCounter(card, slot, t) {
+    const them = t.from; // counters only exist for incoming offers
+    slot.innerHTML = `<div class="${NS}-confirm ${NS}-muted">Loading rosters…</div>`;
+    try {
+      // FRANCHISE only takes a single id, so fetch all rosters in one call.
+      const j = await exportJSON('rosters');
+      const rosters = {};
+      for (const f of arr(j.rosters?.franchise)) rosters[f.id] = arr(f.player).map((p) => p.id);
+      const mine = rosters[state.me] || [], theirs = rosters[them] || [];
+      await loadPlayers([...mine, ...theirs]);
+      // Pre-fill from the original offer: I gave t.receive, I got t.giveUp.
+      const preGive = new Set(t.receive), preGet = new Set(t.giveUp);
+      // The original offer's assets always appear, on the right side, even if MFL's
+      // roster export is behind (it was after the 2025 season ended). Picks and $ too.
+      const uniq = (xs) => [...new Set(xs)];
+      const mineAll = uniq([...t.receive, ...mine.filter((a) => !t.giveUp.includes(a))]);
+      const theirsAll = uniq([...t.giveUp, ...theirs.filter((a) => !t.receive.includes(a))]);
+      const byName = (a, b) => assetLabel(a).main.localeCompare(assetLabel(b).main);
+      const picks = (ids, pre, side) => ids.slice().sort(byName).map((a) => {
+        const l = assetLabel(a);
+        return `<label class="${NS}-pick"><input type="checkbox" data-side="${side}" value="${esc(a)}" ${pre.has(a) ? 'checked' : ''}>
+          <div><span>${esc(l.main)}</span><small>${esc(l.sub)}</small></div></label>`;
+      }).join('');
+      slot.innerHTML = `<div class="${NS}-confirm ${NS}-counter"><p><b>Counter-offer to ${esc(teamName(them))}</b></p>
+        <div class="${NS}-cols">
+          <div class="${NS}-col ${NS}-give"><h4>You give</h4>${picks(mineAll, preGive, 'give')}</div>
+          <div class="${NS}-col ${NS}-get"><h4>You get</h4>${picks(theirsAll, preGet, 'get')}</div>
+        </div>
+        <textarea placeholder="Note to ${esc(teamName(them))} (optional)" style="margin-top:10px"></textarea>
+        <div class="${NS}-acts" style="margin-top:0"><button class="${NS}-btn ${NS}-pri" data-go>Send counter</button>
+        <button class="${NS}-btn" data-cancel>Cancel</button></div>
+        <small class="${NS}-muted">Sends a new offer, then declines the original.</small></div>`;
+      slot.querySelector('[data-cancel]').onclick = () => { slot.innerHTML = ''; slot.dataset.open = ''; };
+      slot.querySelector('[data-go]').onclick = async () => {
+        const val = (side) => [...slot.querySelectorAll(`input[data-side="${side}"]:checked`)].map((i) => i.value);
+        const give = val('give'), get = val('get');
+        if (!give.length || !get.length) return toast('Pick at least one asset on each side');
+        const same = give.length === t.receive.length && give.every((a) => preGive.has(a)) &&
+          get.length === t.giveUp.length && get.every((a) => preGet.has(a));
+        if (same) return toast('That matches the original offer. Use Accept instead.');
+        const note = slot.querySelector('textarea').value.trim();
+        setCardBusy(card, true);
+        state.pauseAnnounce = true;
+        try {
+          await importCall('tradeProposal', {
+            OFFEREDTO: them, WILL_GIVE_UP: give.join(','), WILL_RECEIVE: get.join(','),
+            ...(note ? { COMMENTS: note } : {}), ...actAsParams(),
+          });
+          await importCall('tradeResponse', {
+            TRADE_ID: t.id, RESPONSE: 'reject', COMMENTS: 'Countered. See my new offer.', ...actAsParams(),
+          });
+          toast('Counter-offer sent');
+          await refresh(true);
+          // Find the new offer (for its id and expiry), mark it so it isn't also
+          // announced as a plain "new offer", and send one "countered" email instead.
+          const same = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
+          const nt = outgoing().find((x) => x.to === them && same(x.giveUp, give) && same(x.receive, get));
+          if (nt) markNotified(`offer:${nt.id}`);
+          // From their side: they get what I give, and give what I get.
+          await sendTradeEmail({ event: 'counter', to: them, get: give, give: get, note, trade: nt || null });
+        } catch (e) {
+          setCardBusy(card, false);
+          slot.insertAdjacentHTML('afterbegin', `<div class="${NS}-err">${esc(e.message)}</div>`);
+        } finally {
+          state.pauseAnnounce = false;
+        }
+      };
+    } catch (e) {
+      slot.innerHTML = `<div class="${NS}-err">${esc(e.message)}</div>`;
+    }
+  }
+
+  // Email links end in #mflx-trade=<id>: open the panel on that trade.
+  function openFromHash() {
+    const m = location.hash.match(/mflx-trade=(\d+)/);
+    if (!m) return;
+    history.replaceState(null, '', location.pathname + location.search);
+    toggle(true);
+    const card = body.querySelector(`.${NS}-card[data-id="${m[1]}"]`);
+    if (card) {
+      card.classList.add(`${NS}-new`);
+      card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    } else {
+      toast('That trade is no longer pending.');
+    }
+  }
+
+  // ---------- lifecycle ----------
+  async function refresh(force) {
+    if (state.busy && !force) return;
+    state.busy = true;
+    try {
+      await loadTrades();
+      state.error = null;
+      if (!state.pauseAnnounce) announceNewOffers();
+    } catch (e) {
+      state.error = `Couldn't load trades: ${e.message}`;
+    } finally {
+      state.busy = false;
+    }
+    render(!!force);
+    showBanner();
+  }
+
+  async function init() {
+    if (!isLoggedIn()) return;
+    state.realMe = detectFranchise();
+    await loadFranchises().catch(() => {});
+    state.isCommish = !state.realMe || state.realMe === '0000';
+    if (state.isCommish) {
+      if (!CFG.devImpersonate) return; // commissioner without a team: nothing to show
+      const saved = localStorage.getItem(LS_ACTAS);
+      state.me = state.franchises[saved] ? saved : Object.keys(state.franchises).sort()[0];
+    } else {
+      state.me = state.realMe;
+    }
+    if (!state.me) return;
+    mount();
+    await refresh(true);
+    openFromHash();
+    window.addEventListener('hashchange', openFromHash);
+    setInterval(() => document.visibilityState === 'visible' && refresh(false), Math.max(20, CFG.pollSeconds) * 1000);
+    document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && refresh(false));
+  }
+
+  // Exposed for debugging in the browser console.
+  window.MFLX = { state, refresh, version: '0.2.0' };
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();
