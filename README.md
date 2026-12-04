@@ -40,8 +40,7 @@ Commit `dist/mfl-league.js` along with the source changes.
 4. To turn emails off: `window.MFLX_CONFIG = { emails: false }`.
 
 ## Demo (sample data, nothing sent)
-- Standalone: `http://localhost:8766/preview/demo.html`
-- On a real MFL league page, from the console:
+On a real MFL league page, from the console (with the `mfl-league-preview` server running):
   ```js
   for (const f of ['preview/demo-mock.js', 'dist/mfl-league.js']) await new Promise((ok) => {
     const s = document.createElement('script'); s.src = 'http://localhost:8766/' + f; s.onload = ok; document.head.appendChild(s);
