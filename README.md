@@ -41,6 +41,8 @@ Commit `dist/mfl-league.js` along with the source changes.
    ```
    Never enable this on the real league.
 4. To turn emails off: `window.MFLX_CONFIG = { emails: false }`.
+5. Testers only: `window.MFLX_CONFIG = { onlyFor: ['0003'], emails: false }` shows the panel to
+   franchise 0003 alone and sends no emails. Remove `onlyFor` to open it to everyone.
 
 ## Demo (sample data, nothing sent)
 On a real MFL league page, from the console (with the `mfl-league-preview` server running):

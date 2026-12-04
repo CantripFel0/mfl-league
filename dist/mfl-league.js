@@ -1,4 +1,4 @@
-/*! mfl-league v0.3.0 | built 2026-12-04T22:07:29.538Z */
+/*! mfl-league v0.3.0 | built 2026-12-04T22:33:13.910Z */
 // ---- src/email-template.js ----
 /*!
  * Trade email template for the MFL trade panel.
@@ -1139,6 +1139,8 @@
   async function init() {
     if (!isLoggedIn()) return;
     state.realMe = detectFranchise();
+    // Testers only: MFLX_CONFIG.onlyFor = ['0003'] shows the panel to those franchises alone.
+    if (Array.isArray(CFG.onlyFor) && !CFG.onlyFor.map((x) => String(x).padStart(4, '0')).includes(state.realMe)) return;
     await loadFranchises().catch(() => {});
     state.isCommish = !state.realMe || state.realMe === '0000';
     if (state.isCommish) {
