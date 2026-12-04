@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 
 const SOURCES = ['src/email-template.js', 'src/mfl-trades.js'];
-const pkgVersion = '0.2.0';
+const pkgVersion = '0.3.0';
 
 const parts = SOURCES.map((f) => {
   const code = fs.readFileSync(path.join(__dirname, f), 'utf8');

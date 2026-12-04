@@ -102,3 +102,16 @@ add the following in MFL's commissioner appearance settings (header HTML):
 <script>window.MFLX_CONFIG = { };</script>
 <script src="https://<host>/mfl-trades.js" defer></script>
 ```
+
+## MFL League Chat (checked 2026-12-04): not usable for private trade chat
+- All chat, including "Send Message To" one team, lives in one file:
+  `https://www43.myfantasyleague.com/fflnetdynamic{YEAR}/{LEAGUE}_chat.xml`. It loads with no login.
+- MFL's page hides other teams' private messages in the browser only (`parseChatXML` skips them),
+  so anyone with the league id can read every "private" message.
+- Posting: `GET /{YEAR}/chat_save?L=&MESSAGE=&TO_FID=`. 200-character limit; anyone can post
+  `:clear:` to wipe the chat for everyone; only recent messages are kept.
+- Decision (user, 2026-12-04): use MFL's chat anyway; the league won't go looking for that file.
+  Built in v0.3.0: a chat thread per pair of teams on each trade card, unread badge and banner,
+  each browser caches messages it has seen, and one email per conversation per 15 minutes.
+  Dev mode can't chat as another team (posts come from the commissioner); use MFL's Become Owner.
+- Fallback if MFL's chat proves unreliable: own store on Cloudflare.

@@ -19,6 +19,9 @@ MFL behaviour we've verified.
   countered, accepted, declined or withdrawn. MFL sends to the franchise email in
   Commissioner Setup > Franchise Setup; this code never sees an address.
 - Email "Review Trade" links (`#mflx-trade=<id>`) open the panel on that trade.
+- Chat with the other team on each trade card, using MFL's private League Chat messages.
+  New messages raise the badge and a banner; the other team gets at most one email per
+  conversation every 15 minutes. `#mflx-chat=<franchise>` links open that conversation.
 
 ## Build
 ```powershell

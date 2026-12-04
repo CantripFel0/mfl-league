@@ -38,8 +38,14 @@
     '0005': ['1008', '1016'], '0006': ['1010', '1018'], '0007': ['1005', '1021'], '0008': ['1023'],
   };
   const now = () => Math.floor(Date.now() / 1000);
-  let rosters, trades, nextId;
+  let rosters, trades, nextId, chatMsgs;
+  const chatId = (ts) => `${ts}${Math.random().toString(36).slice(2, 8)}`;
   function seed() {
+    chatMsgs = [
+      { from: '0002', to: ME, text: 'Sent you an offer for Bijan. I know Wilson is your WR1 but RB depth is killing me.', ts: now() - 1700 },
+      { from: ME, to: '0002', text: 'Bijan is tempting. Is the 2nd a must?', ts: now() - 1500 },
+      { from: '0002', to: ME, text: "Could do a 3rd instead if that gets it done. Let me know before tomorrow's waivers.", ts: now() - 1300 },
+    ].map((m) => ({ ...m, id: chatId(m.ts) }));
     rosters = JSON.parse(JSON.stringify(START_ROSTERS));
     nextId = 2001;
     trades = [
@@ -101,12 +107,37 @@
     return xml('<error>Not available in the demo</error>');
   }
 
+  const xmlAttr = (v) => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  function chatXml() {
+    const rows = chatMsgs.slice().reverse().map((m) =>
+      `<message id="${m.id}" franchise_id="${m.from}" to="${m.to}" message="${xmlAttr(m.text)}" posted="" />`).join('');
+    return xml(`<?xml version="1.0" encoding="utf-8"?><messages>${rows}</messages>`);
+  }
+  const REPLIES = [
+    "Fair. I'll think on it tonight.",
+    'What if I throw in a 3rd and we call it done?',
+    "Ha, no chance on that one. Try me with someone else.",
+    'Deal is close. Send me a counter and I will look at it.',
+  ];
+  function chatSave(search) {
+    const raw = (k) => (search.match(new RegExp(`[?&]${k}=([^&]*)`)) || [])[1] || '';
+    const to = raw('TO_FID'), text = unescape(raw('MESSAGE'));
+    chatMsgs.push({ id: chatId(now()), from: ME, to, text, ts: now() });
+    // The other team "replies" a few seconds later so the alerts can be seen.
+    setTimeout(() => {
+      chatMsgs.push({ id: chatId(now()), from: to, to: ME, text: REPLIES[Math.floor(Math.random() * REPLIES.length)], ts: now() });
+    }, 6000);
+    return xml('<status>OK</status>');
+  }
+
   const realFetch = window.fetch.bind(window);
   window.fetch = async (input, init = {}) => {
     const url = new URL(typeof input === 'string' ? input : input.url, location.href);
     const isExport = /\/\d{4}\/export$/.test(url.pathname) &&
       ['league', 'players', 'pendingTrades', 'rosters'].includes(url.searchParams.get('TYPE'));
     const isImport = /\/\d{4}\/import$/.test(url.pathname); // every write is faked, so the demo never changes MFL
+    if (/\/fflnetdynamic\d{4}\/\d+_chat\.xml$/.test(url.pathname)) return chatXml();
+    if (/\/\d{4}\/chat_save$/.test(url.pathname)) return chatSave(url.search);
     if (!isExport && !isImport) return realFetch(input, init);
     await new Promise((r) => setTimeout(r, 250)); // feel like a network call
     return isExport ? exportApi(url.searchParams) : importApi(new URLSearchParams(init.body));
@@ -190,6 +221,10 @@
       count.textContent = '0';
       for (const k of Object.keys(localStorage)) if (k.startsWith('mflx:')) localStorage.removeItem(k);
       window.MFLX.state.seen.clear();
+      const c = window.MFLX.chat;
+      c.msgs.clear(); c.open.clear();
+      for (const k of Object.keys(c.read)) delete c.read[k];
+      for (const k of Object.keys(c.mailed)) delete c.mailed[k];
       await window.MFLX.refresh(true);
     };
   }

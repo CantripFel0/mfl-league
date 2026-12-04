@@ -146,10 +146,16 @@
   }
 
   function buildTradeEmail(d) {
-    const ev = EVENTS[d.event] || EVENTS.offer;
+    const t = d.trade || {};
+    // A chat message with no pending trade between the teams: no trade boxes.
+    const noTrade = d.event === 'message' && !(t.get || []).length && !(t.give || []).length;
+    const ev = noTrade
+      ? { ...EVENTS.message, subject: (a) => `${a} sent you a message`, head: (a) => `${a} sent you a message` }
+      : EVENTS[d.event] || EVENTS.offer;
     const subject = ascii(ev.subject(d.actor));
     const preheader = preheaderFor(d);
-    const t = d.trade || {};
+    const ctaText = noTrade ? 'Open Chat' : CTA;
+    const ctaLink = (noTrade && d.links?.chat) || d.links?.review || d.league?.url || '#';
     // Second subtitle line: expiry (red + bold inside 24 hours) or the outcome.
     let statusLine = '';
     if (t.status === 'pending' && t.expires) {
@@ -195,17 +201,17 @@
           ${statusLine ? `<div style="font:14px/1.5 ${FONT};color:${C.mute};">${statusLine}</div>` : ''}
         </td></tr>
 
-        <tr><td class="px" style="padding:22px 28px 0;">${tradeBlock(t, ev.note, d.actor)}</td></tr>
+        ${noTrade ? '' : `<tr><td class="px" style="padding:22px 28px 0;">${tradeBlock(t, ev.note, d.actor)}</td></tr>`}
 
         ${chatBlock(d)}
 
         <tr><td class="px" align="center" style="padding:30px 28px 30px;">
           <table role="presentation" cellpadding="0" cellspacing="0"><tr>
             <td style="border-radius:10px;background:${C.ink};">
-              <a href="${attr(d.links?.review || d.league?.url || '#')}" style="display:inline-block;padding:14px 28px;font:700 15px ${FONT};color:#ffffff;text-decoration:none;border-radius:10px;">${CTA}</a>
+              <a href="${attr(ctaLink)}" style="display:inline-block;padding:14px 28px;font:700 15px ${FONT};color:#ffffff;text-decoration:none;border-radius:10px;">${ctaText}</a>
             </td>
           </tr></table>
-          ${t.status === 'pending' ? `<div style="padding-top:10px;font:12px ${FONT};color:${C.mute};">Accept, decline or counter from the Trades button on any league page.</div>` : ''}
+          ${t.status === 'pending' && !noTrade ? `<div style="padding-top:10px;font:12px ${FONT};color:${C.mute};">Accept, decline or counter from the Trades button on any league page.</div>` : ''}
         </td></tr>
 
       </table>
@@ -227,16 +233,12 @@
       ev.head(d.actor),
       statusLine.replace(/<[^>]+>/g, '').replace(/&[a-z]+;/g, ''),
       '',
-      'YOU GET',
-      line(t.get),
-      '',
-      'YOU GIVE',
-      line(t.give),
+      ...(noTrade ? [] : ['YOU GET', line(t.get), '', 'YOU GIVE', line(t.give)]),
       t.note ? `\n${ev.note.toUpperCase()} (from ${d.actor})\n  "${t.note}"` : '',
       d.chat?.length ? '\nTRADE CHAT' : '',
       ...(d.chat || []).map((m) => `  ${m.mine ? 'You' : m.from}${m.time ? ` (${m.time})` : ''}: ${m.text}`),
       '',
-      `${CTA}: ${d.links?.review || d.league?.url || ''}`,
+      `${ctaText}: ${ctaLink}`,
     ].filter((x) => x !== null).join('\n').replace(/\n{3,}/g, '\n\n');
 
     // MFL appears to strip HTML comments greedily (from the first "<!--" to the last "-->"),

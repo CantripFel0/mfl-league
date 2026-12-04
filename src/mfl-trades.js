@@ -199,7 +199,7 @@
 
   // `to` gets the email; `get`/`give` are asset ids from the recipient's side.
   // Never throws: a failed email must not undo or block the trade action.
-  async function sendTradeEmail({ event, to, get, give, note, trade }) {
+  async function sendTradeEmail({ event, to, get, give, note, trade, chat, chatTotal, chatLink }) {
     if (!CFG.emails || !window.MFLXEmail || !to || to === '0000' || to === state.me) return;
     try {
       const status = { accepted: 'accepted', declined: 'declined', withdrawn: 'withdrawn' }[event] || 'pending';
@@ -212,7 +212,8 @@
           get: get.map(emailAsset), give: give.map(emailAsset), note: note || '',
           status, expires: expiresText(trade?.expires), expiresAt: trade?.expires || 0,
         },
-        links: { review: trade?.id && status === 'pending' ? tradeLink(trade.id) : homeUrl() },
+        chat, chatTotal,
+        links: { review: trade?.id && status === 'pending' ? tradeLink(trade.id) : homeUrl(), chat: chatLink },
       });
       await importCall('emailMessage', { SEND_TO: to, SUBJECT: e.subject, BODY: e.html });
     } catch (err) {
@@ -235,6 +236,98 @@
       markNotified(key); // mark first so two open tabs don't both send
       await sendTradeEmail({ event: 'offer', to: t.to, get: t.giveUp, give: t.receive, note: t.comments, trade: t });
     }
+  }
+
+  // ---------- trade chat (MFL League Chat, private messages) ----------
+  // Uses MFL's own chat: chat_save posts a message "to" one franchise, and every message
+  // lives in one XML file. MFL keeps only recent messages, so each browser also caches the
+  // private messages it has seen. Note: that file is readable by anyone who knows the
+  // league id; MFL only hides other teams' private messages on screen.
+  const LS_CHAT = `${NS}:chat:${LEAGUE}`;
+  const LS_CHATREAD = `${NS}:chatread:${LEAGUE}`;
+  const LS_CHATMAIL = `${NS}:chatmail:${LEAGUE}`;
+  const CHAT_MAX = 200;           // MFL's limit per message
+  const CHAT_EMAIL_GAP = 15 * 60; // at most one chat email per conversation per 15 minutes
+  const chat = {
+    msgs: new Map(loadJSON(LS_CHAT, []).map((m) => [m.id, m])),
+    read: loadJSON(LS_CHATREAD, {}),   // "<me>:<other>" -> last read time (unix seconds)
+    mailed: loadJSON(LS_CHATMAIL, {}), // "<me>:<other>" -> last chat email time
+    open: new Set(),                   // unused; kept for the demo's reset
+    sig: '',
+  };
+  const chatKey = (other) => `${state.me}:${other}`;
+
+  async function loadChat() {
+    const r = await fetch(`/fflnetdynamic${YEAR}/${LEAGUE}_chat.xml?random=${Math.random().toString(36).slice(2, 8)}`, { cache: 'no-store' });
+    if (!r.ok) throw new Error(`chat: HTTP ${r.status}`);
+    const xml = new DOMParser().parseFromString(await r.text(), 'text/xml');
+    for (const n of xml.querySelectorAll('message')) {
+      const to = n.getAttribute('to');
+      if (!to) continue; // public league chat isn't trade talk
+      const id = n.getAttribute('id');
+      if (chat.msgs.has(id)) continue;
+      chat.msgs.set(id, { id, from: n.getAttribute('franchise_id'), to, text: n.getAttribute('message') || '',
+        ts: +(id.match(/^\d{10}/) || [0])[0] || Math.floor(Date.now() / 1000) });
+    }
+    const all = [...chat.msgs.values()].sort((a, b) => a.ts - b.ts).slice(-600);
+    chat.msgs = new Map(all.map((m) => [m.id, m]));
+    saveJSON(LS_CHAT, all.filter((m) => !m.local));
+  }
+
+  const thread = (other) => [...chat.msgs.values()]
+    .filter((m) => (m.from === state.me && m.to === other) || (m.from === other && m.to === state.me))
+    .sort((a, b) => a.ts - b.ts);
+  // Unread: their messages after the last time I opened the conversation or replied in it.
+  const readUpTo = (other) => Math.max(chat.read[chatKey(other)] || 0, ...thread(other).filter((m) => m.from === state.me).map((m) => m.ts));
+  const unreadFrom = (other) => { const since = readUpTo(other); return thread(other).filter((m) => m.from === other && m.ts > since); };
+  const chatPartners = () => [...new Set([...chat.msgs.values()]
+    .filter((m) => m.to === state.me || m.from === state.me).map((m) => (m.from === state.me ? m.to : m.from)))]
+    .filter((id) => id !== state.me && state.franchises[id]);
+  const unreadTotal = () => chatPartners().reduce((n, id) => n + unreadFrom(id).length, 0);
+  function markRead(other) {
+    const last = thread(other).at(-1);
+    if (!last || (chat.read[chatKey(other)] || 0) >= last.ts) return;
+    chat.read[chatKey(other)] = last.ts;
+    saveJSON(LS_CHATREAD, chat.read);
+  }
+  // Dev mode posts as the commissioner, not the team being viewed, so chat can't be faked there.
+  const chatBlocked = () => state.isCommish && state.me !== state.realMe;
+
+  async function sendChat(other, text, trade) {
+    const qs = `L=${LEAGUE}&MESSAGE=${escape(text).replace(/\+/g, '%2B')}&TO_FID=${other}&random=${Math.random().toString(36).slice(2, 8)}`;
+    const r = await fetch(`/${YEAR}/chat_save?${qs}`, { credentials: 'include', cache: 'no-store' });
+    const txt = await r.text();
+    const err = txt.match(/<error[^>]*>([\s\S]*?)<\/error>/i);
+    if (!r.ok || err) throw new Error(err ? err[1].trim() : `HTTP ${r.status}`);
+    // Show it right away; the next chat read replaces it with MFL's copy.
+    const now = Math.floor(Date.now() / 1000);
+    const lid = `local${now}${Math.random().toString(36).slice(2, 6)}`;
+    chat.msgs.set(lid, { id: lid, from: state.me, to: other, text, ts: now, local: true });
+    await loadChat().then(dropLocalEchoes).catch(() => {});
+    markRead(other);
+    emailChat(other, trade);
+  }
+  function dropLocalEchoes() {
+    const real = [...chat.msgs.values()].filter((m) => !m.local);
+    for (const [k, m] of chat.msgs) {
+      if (m.local && real.some((r) => r.from === m.from && r.to === m.to && r.text === m.text && Math.abs(r.ts - m.ts) < 120)) chat.msgs.delete(k);
+    }
+  }
+
+  // Emails the other team the latest messages, at most once per conversation per 15 minutes.
+  async function emailChat(other, trade) {
+    const now = Math.floor(Date.now() / 1000);
+    if (now - (chat.mailed[chatKey(other)] || 0) < CHAT_EMAIL_GAP) return;
+    chat.mailed[chatKey(other)] = now;
+    saveJSON(LS_CHATMAIL, chat.mailed);
+    const msgs = thread(other);
+    const fmt = (ts) => new Date(ts * 1000).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' });
+    // From the recipient's side: "mine" are their messages.
+    const lines = msgs.slice(-6).map((m) => ({ from: teamName(m.from), mine: m.from === other, text: m.text, time: fmt(m.ts) }));
+    let get = [], give = [];
+    if (trade) [get, give] = trade.from === other ? [trade.receive, trade.giveUp] : [trade.giveUp, trade.receive];
+    await sendTradeEmail({ event: 'message', to: other, get, give, note: trade?.comments || '', trade,
+      chat: lines, chatTotal: msgs.length, chatLink: `${homeUrl()}#mflx-chat=${state.me}` });
   }
 
   // ---------- UI ----------
@@ -266,9 +359,9 @@
   .${NS}-x:hover{background:var(--soft)}
   .${NS}-actas{padding:8px 18px;background:#fef3c7;border-bottom:1px solid #fde68a;font-size:12px;display:flex;gap:8px;align-items:center}
   .${NS}-actas select{font:inherit;padding:2px 4px}
-  .${NS}-body{flex:1;overflow:auto;padding:14px}
+  .${NS}-body{flex:1;overflow:auto;padding:14px;background:#e9eef4}
   .${NS}-sec{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin:6px 4px 8px}
-  .${NS}-card{background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+  .${NS}-card{background:var(--bg);border:1px solid #cbd5e1;border-radius:14px;padding:14px;margin-bottom:12px}
   .${NS}-card.${NS}-new{border-color:var(--a);box-shadow:0 0 0 3px rgba(37,99,235,.12)}
   .${NS}-ctop{display:flex;justify-content:space-between;gap:8px;margin-bottom:10px}
   .${NS}-ctop strong{font-size:15px}
@@ -279,6 +372,10 @@
   .${NS}-col ul{list-style:none;margin:0;padding:0}
   .${NS}-root .${NS}-asset{padding:5px 0;border-bottom:1px dashed var(--line)}
   .${NS}-asset:last-child{border-bottom:0}
+  .${NS}-root .${NS}-card .${NS}-col .${NS}-asset{padding:6px 9px;margin-bottom:5px;border:1px solid;border-radius:8px}
+  .${NS}-root .${NS}-card .${NS}-get .${NS}-asset{background:#f0fdf4;border-color:#bbf7d0}
+  .${NS}-root .${NS}-card .${NS}-give .${NS}-asset{background:#fef2f2;border-color:#fecaca}
+  .${NS}-root .${NS}-card .${NS}-col .${NS}-asset.${NS}-muted{background:none;border-style:dashed;border-color:var(--line)}
   .${NS}-asset span{display:block;font-weight:600}
   .${NS}-asset small{color:var(--mut);font-size:12px}
   .${NS}-muted{color:var(--mut)}
@@ -302,6 +399,35 @@
   .${NS}-pick small{color:var(--mut);font-size:11px}
   .${NS}-toast{position:fixed;bottom:84px;right:20px;z-index:2147483003;background:var(--fg);color:#fff;padding:10px 14px;border-radius:10px;
     box-shadow:0 8px 24px rgba(15,23,42,.25);animation:${NS}-drop .2s}
+  .${NS}-list{display:flex;flex-direction:column;gap:6px;max-height:38vh;overflow:auto;padding:2px 2px 14px;margin-bottom:14px;border-bottom:1px solid #cbd5e1}
+  .${NS}-item{all:unset;box-sizing:border-box;cursor:pointer;display:block;background:var(--bg);border:1px solid #cbd5e1;border-radius:12px;padding:9px 11px}
+  .${NS}-item:hover{border-color:#94a3b8;background:#fff}
+  .${NS}-item.${NS}-sel{border-color:var(--a);box-shadow:0 0 0 3px rgba(37,99,235,.14)}
+  .${NS}-irow{display:flex;align-items:center;gap:8px}
+  .${NS}-irow strong{flex:1;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .${NS}-pill{font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;padding:2px 7px;border-radius:999px;white-space:nowrap}
+  .${NS}-pill-in{background:#dbeafe;color:#1d4ed8} .${NS}-pill-out{background:#f1f5f9;color:#475569} .${NS}-pill-msg{background:#ede9fe;color:#6d28d9}
+  .${NS}-isum{font-size:12px;color:var(--mut);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .${NS}-isum b{color:var(--fg);font-weight:600}
+  .${NS}-imeta{font-size:11px;color:var(--mut);white-space:nowrap}
+  .${NS}-dot{width:8px;height:8px;border-radius:4px;background:var(--a);flex:none}
+  .${NS}-item .${NS}-badge{font-size:11px;min-width:18px;height:18px}
+  .${NS}-chat{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+  .${NS}-chat-head{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;color:var(--fg)}
+  .${NS}-chat-tgl{all:unset;cursor:pointer;display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;color:var(--a)}
+  .${NS}-chat-tgl:hover{text-decoration:underline}
+  .${NS}-chat-tgl .${NS}-badge{font-size:11px;min-width:18px;height:18px}
+  .${NS}-thread{display:flex;flex-direction:column;gap:6px;max-height:260px;min-height:70px;overflow:auto;margin:10px 0 8px;padding:10px;
+    background:#eef2f7;border:1px solid #cbd5e1;border-radius:10px;box-shadow:inset 0 1px 3px rgba(15,23,42,.06)}
+  .${NS}-msg{max-width:82%;padding:7px 10px;border-radius:12px;font-size:13px;line-height:1.35;white-space:pre-wrap;word-wrap:break-word}
+  .${NS}-msg small{display:block;font-size:11px;opacity:.7;margin-top:2px}
+  .${NS}-msg.${NS}-them{align-self:flex-start;background:#fff;color:var(--fg);border:1px solid #dbe2ea;border-bottom-left-radius:4px}
+  .${NS}-msg.${NS}-mine{align-self:flex-end;background:var(--a);color:#fff;border-bottom-right-radius:4px}
+  .${NS}-msg.${NS}-fresh{box-shadow:0 0 0 2px #93c5fd}
+  .${NS}-chat-empty{font-size:12px;color:var(--mut);margin:8px 0}
+  .${NS}-compose{display:flex;gap:6px;align-items:flex-end}
+  .${NS}-compose textarea{flex:1;min-height:38px;max-height:120px;font:inherit;font-size:13px;padding:8px;border:1px solid var(--line);border-radius:10px;resize:vertical}
+  .${NS}-chat-foot{display:flex;justify-content:space-between;font-size:11px;color:var(--mut);margin-top:4px}
   @media (max-width:600px){.${NS}-drawer{width:100vw}.${NS}-fab span.${NS}-lbl{display:none}}
   `;
 
@@ -345,15 +471,17 @@
   }
 
   function renderFab() {
-    const n = incoming().length;
-    const unseen = incoming().filter((t) => !state.seen.has(t.id)).length;
+    const offers = incoming().length, msgs = unreadTotal();
+    const n = offers + msgs;
     fab.querySelector(`.${NS}-badge`)?.remove();
-    if (n) fab.appendChild(el(`<span class="${NS}-badge" title="${unseen} new">${n}</span>`));
+    const title = [offers && `${offers} offer${offers > 1 ? 's' : ''}`, msgs && `${msgs} new message${msgs > 1 ? 's' : ''}`].filter(Boolean).join(', ');
+    if (n) fab.appendChild(el(`<span class="${NS}-badge" title="${title}">${n}</span>`));
   }
 
   function showBanner() {
     const fresh = incoming().filter((t) => !state.seen.has(t.id));
-    if (!fresh.length || state.open) return hideBanner();
+    if (state.open) return hideBanner();
+    if (!fresh.length) return showChatBanner();
     const t = fresh[0];
     const text = fresh.length === 1
       ? `<b>${esc(teamName(t.from))}</b> sent you a trade offer`
@@ -369,7 +497,164 @@
     };
     root.appendChild(banner);
   }
+  function showChatBanner() {
+    const fresh = chatPartners().flatMap((id) => unreadFrom(id)).filter((m) => !state.seen.has(`c:${m.id}`));
+    if (!fresh.length) return hideBanner();
+    const from = fresh.at(-1).from;
+    const who = new Set(fresh.map((m) => m.from));
+    const text = who.size === 1
+      ? `<b>${esc(teamName(from))}</b> sent you ${fresh.length === 1 ? 'a message' : `${fresh.length} messages`}`
+      : `You have <b>${fresh.length} new messages</b>`;
+    const dismiss = () => { fresh.forEach((m) => state.seen.add(`c:${m.id}`)); saveJSON(LS_SEEN, [...state.seen].slice(-500)); hideBanner(); };
+    hideBanner();
+    banner = el(`<div class="${NS}-banner" role="status"><span>${text}</span>
+      <button class="${NS}-btn ${NS}-pri">View</button><button class="${NS}-x" style="color:#cbd5e1" title="Dismiss">&times;</button></div>`);
+    banner.querySelector(`.${NS}-pri`).onclick = () => { dismiss(); openChat(from); };
+    banner.querySelector(`.${NS}-x`).onclick = dismiss;
+    root.appendChild(banner);
+  }
   function hideBanner() { banner?.remove(); banner = null; }
+
+  // ---------- chat UI ----------
+  const BUBBLE = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`;
+  const msgTime = (ts) => new Date(ts * 1000).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+
+  const chatHeadHTML = (other) => `${BUBBLE}<span>Chat with ${esc(teamName(other))}</span>`;
+  function threadHTML(other) {
+    const msgs = thread(other);
+    if (!msgs.length) return `<div class="${NS}-chat-empty">No messages yet. Only your two teams see these on MFL.</div>`;
+    const since = readUpTo(other);
+    return msgs.slice(-40).map((m) => {
+      const mine = m.from === state.me;
+      const fresh = !mine && m.ts > since;
+      return `<div class="${NS}-msg ${mine ? `${NS}-mine` : `${NS}-them`} ${fresh ? `${NS}-fresh` : ''}">${esc(m.text)}<small>${mine ? 'You' : esc(teamName(m.from))} &middot; ${esc(msgTime(m.ts))}</small></div>`;
+    }).join('');
+  }
+  function composeHTML(other) {
+    if (chatBlocked()) {
+      return `<div class="${NS}-chat-empty">Dev mode: chat would post as the commissioner. Use MFL's <b>Become Owner</b> to test chat as a team.</div>`;
+    }
+    return `<div class="${NS}-compose"><textarea maxlength="${CHAT_MAX}" rows="1" placeholder="Message ${esc(teamName(other))}"></textarea>
+      <button class="${NS}-btn ${NS}-pri" data-send>Send</button></div>
+      <div class="${NS}-chat-foot"><span>Enter to send</span><span data-count>0/${CHAT_MAX}</span></div>`;
+  }
+  const chatHTML = (other) => `<div class="${NS}-chat" data-other="${esc(other)}">
+      <div class="${NS}-chat-head">${chatHeadHTML(other)}</div><div class="${NS}-chatbody"></div></div>`;
+
+  function paintChat(div, trade) {
+    const other = div.dataset.other;
+    const cb = div.querySelector(`.${NS}-chatbody`);
+    if (!cb.querySelector(`.${NS}-thread`)) {
+      cb.innerHTML = `<div class="${NS}-thread"></div>${composeHTML(other)}`;
+      wireCompose(div, other, trade);
+    }
+    const th = cb.querySelector(`.${NS}-thread`);
+    const atBottom = th.scrollHeight - th.scrollTop - th.clientHeight < 40;
+    th.innerHTML = threadHTML(other);
+    if (atBottom || !th.dataset.painted) th.scrollTop = th.scrollHeight;
+    th.dataset.painted = '1';
+    // Highlight what was new on this paint, then count it as read.
+    if (state.open && unreadFrom(other).length) { markRead(other); renderFab(); paintList(); }
+  }
+
+  const wireChat = (div, trade) => paintChat(div, trade);
+
+  function wireCompose(div, other, trade) {
+    const ta = div.querySelector('textarea');
+    if (!ta) return;
+    const count = div.querySelector('[data-count]');
+    const btn = div.querySelector('[data-send]');
+    ta.oninput = () => { count.textContent = `${ta.value.length}/${CHAT_MAX}`; };
+    const send = async () => {
+      const text = ta.value.trim().replace(/\s+/g, ' ');
+      if (!text) return;
+      if (/^:clear:/i.test(text)) return toast("That command isn't allowed here");
+      btn.disabled = ta.disabled = true;
+      try {
+        await sendChat(other, text.slice(0, CHAT_MAX), trade);
+        ta.value = '';
+        ta.oninput();
+      } catch (e) {
+        toast(`Message not sent: ${e.message}`);
+      } finally {
+        btn.disabled = ta.disabled = false;
+        updateChats();
+        ta.focus();
+      }
+    };
+    btn.onclick = send;
+    ta.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } };
+  }
+
+  // Repaint chats in place (keeps whatever the owner is typing), and the badge.
+  function updateChats() {
+    renderFab();
+    if (!state.open) return;
+    paintList();
+    body.querySelectorAll(`.${NS}-chat`).forEach((div) => {
+      const card = div.closest(`.${NS}-card`);
+      paintChat(div, state.trades.find((x) => x.id === card?.dataset.id));
+    });
+  }
+
+  // Open the panel on a conversation: the newest trade with that team, or the chat on its own.
+  function openChat(other) {
+    const t = state.trades.find((x) => x.from === other || x.to === other);
+    state.selected = t ? `t:${t.id}` : `c:${other}`;
+    toggle(true);
+    const div = body.querySelector(`.${NS}-chat[data-other="${other}"]`);
+    if (div) { div.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); div.querySelector('textarea')?.focus(); }
+  }
+
+  // Conversations with recent messages but no pending trade between the two teams.
+  function chatOnlyPartners() {
+    const week = Date.now() / 1000 - 7 * 86400;
+    const withTrade = new Set(state.trades.map((t) => (t.from === state.me ? t.to : t.from)));
+    return chatPartners().filter((id) => !withTrade.has(id) && (state.selected === `c:${id}` || unreadFrom(id).length || thread(id).some((m) => m.ts > week)));
+  }
+
+  // ---------- Active Trades list (top) ----------
+  const otherOf = (t) => (t.to === state.me ? t.from : t.to);
+  function listItems() {
+    return [
+      ...state.trades.map((t) => ({ key: `t:${t.id}`, trade: t, other: otherOf(t) })),
+      ...chatOnlyPartners().map((id) => ({ key: `c:${id}`, other: id })),
+    ];
+  }
+  const names = (ids) => ids.map((a) => assetLabel(a).main).join(', ') || 'Nothing';
+  function itemHTML(it) {
+    const unread = unreadFrom(it.other).length;
+    const badge = unread ? `<span class="${NS}-badge" title="${unread} new message${unread > 1 ? 's' : ''}">${unread}</span>` : '';
+    const sel = state.selected === it.key ? `${NS}-sel` : '';
+    if (!it.trade) {
+      const last = thread(it.other).at(-1);
+      return `<button class="${NS}-item ${sel}" data-key="${esc(it.key)}">
+        <div class="${NS}-irow"><span class="${NS}-pill ${NS}-pill-msg">Message</span><strong>${esc(teamName(it.other))}</strong>${badge}</div>
+        <div class="${NS}-isum">${esc(last ? last.text : '')}</div></button>`;
+    }
+    const t = it.trade, inc = t.to === state.me;
+    const get = inc ? t.giveUp : t.receive, give = inc ? t.receive : t.giveUp;
+    const isNew = inc && !state.seen.has(t.id);
+    return `<button class="${NS}-item ${sel}" data-key="${esc(it.key)}">
+      <div class="${NS}-irow">${isNew ? `<span class="${NS}-dot" title="New"></span>` : ''}
+        <span class="${NS}-pill ${inc ? `${NS}-pill-in` : `${NS}-pill-out`}">${inc ? 'Offered by' : 'Offered to'}</span>
+        <strong>${esc(teamName(it.other))}</strong>${badge}<span class="${NS}-imeta">${esc(timeLeft(t.expires).replace('expires in ', ''))}</span></div>
+      <div class="${NS}-isum">Get <b>${esc(names(get))}</b> &middot; Give <b>${esc(names(give))}</b></div></button>`;
+  }
+  function paintList() {
+    const list = body.querySelector(`.${NS}-list`);
+    if (!list) return;
+    const items = listItems();
+    list.innerHTML = items.map(itemHTML).join('');
+    list.querySelectorAll(`.${NS}-item`).forEach((b) => (b.onclick = () => select(b.dataset.key)));
+    const head = body.querySelector(`.${NS}-sec-count`);
+    if (head) head.textContent = items.length;
+  }
+  function select(key) {
+    if (state.selected === key) return;
+    state.selected = key;
+    render(true);
+  }
 
   function renderActAs() {
     const slot = drawer.querySelector(`.${NS}-actas-slot`);
@@ -379,6 +664,7 @@
     slot.innerHTML = `<div class="${NS}-actas">Dev mode &middot; acting as <select>${opts}</select></div>`;
     slot.querySelector('select').onchange = (e) => {
       state.me = e.target.value;
+      state.selected = null;
       localStorage.setItem(LS_ACTAS, state.me);
       refresh(true);
     };
@@ -390,14 +676,13 @@
     // From my side: incoming → I get their giveUp; outgoing → I get what I asked to receive.
     const get = inc ? t.giveUp : t.receive;
     const give = inc ? t.receive : t.giveUp;
-    const isNew = inc && !state.seen.has(t.id);
     const acts = inc
       ? `<button class="${NS}-btn ${NS}-ok" data-act="accept">Accept</button>
          <button class="${NS}-btn ${NS}-bad" data-act="reject">Decline</button>
          <button class="${NS}-btn" data-act="counter">Counter</button>`
       : `<button class="${NS}-btn ${NS}-bad" data-act="revoke">Withdraw offer</button>`;
-    return `<div class="${NS}-card ${isNew ? `${NS}-new` : ''}" data-id="${esc(t.id)}">
-      <div class="${NS}-ctop"><strong>${inc ? 'From' : 'To'} ${esc(teamName(other))}</strong>
+    return `<div class="${NS}-card" data-id="${esc(t.id)}">
+      <div class="${NS}-ctop"><strong>Trade Talk with ${esc(teamName(other))}</strong>
         <div class="${NS}-meta">${esc(ago(t.timestamp))}<br>${esc(timeLeft(t.expires))}</div></div>
       <div class="${NS}-cols">
         <div class="${NS}-col ${NS}-get"><h4>You get</h4><ul>${assetList(get)}</ul></div>
@@ -406,6 +691,7 @@
       ${t.comments ? `<div class="${NS}-note">&ldquo;${esc(t.comments)}&rdquo;</div>` : ''}
       <div class="${NS}-acts">${acts}</div>
       <div class="${NS}-slot"></div>
+      ${chatHTML(other)}
     </div>`;
   }
 
@@ -417,24 +703,35 @@
   function render(force = true) {
     renderFab();
     if (!state.open) return renderActAs();
-    if (!force && body.querySelector(`.${NS}-slot[data-open]:not([data-open=""])`)) return;
-    const sig = JSON.stringify([state.me, state.error, state.trades]);
-    if (!force && sig === lastSig) return;
+    if (!force && body.querySelector(`.${NS}-slot[data-open]:not([data-open=""])`)) return updateChats();
+    const typing = [...body.querySelectorAll(`.${NS}-compose textarea`)].some((t) => t.value || t === document.activeElement);
+    if (!force && typing) return updateChats();
+    const items = listItems();
+    if (!items.some((it) => it.key === state.selected)) {
+      const firstNew = items.find((it) => it.trade && it.trade.to === state.me && !state.seen.has(it.trade.id));
+      state.selected = (firstNew || items[0])?.key || null;
+    }
+    const sig = JSON.stringify([state.me, state.error, state.trades, items.map((it) => it.key), state.selected]);
+    if (!force && sig === lastSig) return updateChats();
     lastSig = sig;
     renderActAs();
-    const inc = incoming(), out = outgoing();
     let html = state.error ? `<div class="${NS}-err">${esc(state.error)}</div>` : '';
-    if (!inc.length && !out.length) {
+    if (!items.length) {
       html += `<div class="${NS}-empty">No pending trades.<br><br>
         <a class="${NS}-btn" href="/${YEAR}/options?L=${LEAGUE}&O=05">Propose a trade on MFL</a></div>`;
     } else {
-      if (inc.length) html += `<div class="${NS}-sec">Offers to you (${inc.length})</div>` + inc.map(cardHTML).join('');
-      if (out.length) html += `<div class="${NS}-sec">Your offers (${out.length})</div>` + out.map(cardHTML).join('');
+      const it = items.find((x) => x.key === state.selected);
+      html += `<div class="${NS}-sec">Active Trades (<span class="${NS}-sec-count">${items.length}</span>)</div><div class="${NS}-list"></div>`;
+      html += it.trade ? cardHTML(it.trade)
+        : `<div class="${NS}-card"><div class="${NS}-ctop"><strong>Trade Talk with ${esc(teamName(it.other))}</strong></div>${chatHTML(it.other)}</div>`;
     }
     body.innerHTML = html;
+    paintList();
     body.querySelectorAll(`.${NS}-card`).forEach((card) => {
       const t = state.trades.find((x) => x.id === card.dataset.id);
       card.querySelectorAll('[data-act]').forEach((b) => (b.onclick = () => openAction(card, t, b.dataset.act)));
+      const div = card.querySelector(`.${NS}-chat`);
+      if (div) wireChat(div, t);
     });
   }
 
@@ -551,17 +848,18 @@
 
   // Email links end in #mflx-trade=<id>: open the panel on that trade.
   function openFromHash() {
+    const c = location.hash.match(/mflx-chat=(\d{4})/);
+    if (c) {
+      history.replaceState(null, '', location.pathname + location.search);
+      return openChat(c[1]);
+    }
     const m = location.hash.match(/mflx-trade=(\d+)/);
     if (!m) return;
     history.replaceState(null, '', location.pathname + location.search);
+    const found = state.trades.some((t) => t.id === m[1]);
+    if (found) state.selected = `t:${m[1]}`;
     toggle(true);
-    const card = body.querySelector(`.${NS}-card[data-id="${m[1]}"]`);
-    if (card) {
-      card.classList.add(`${NS}-new`);
-      card.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    } else {
-      toast('That trade is no longer pending.');
-    }
+    if (!found) toast('That trade is no longer pending.');
   }
 
   // ---------- lifecycle ----------
@@ -569,7 +867,7 @@
     if (state.busy && !force) return;
     state.busy = true;
     try {
-      await loadTrades();
+      await Promise.all([loadTrades(), loadChat().catch((e) => console.warn('[mflx] chat', e))]);
       state.error = null;
       if (!state.pauseAnnounce) announceNewOffers();
     } catch (e) {
@@ -599,11 +897,17 @@
     openFromHash();
     window.addEventListener('hashchange', openFromHash);
     setInterval(() => document.visibilityState === 'visible' && refresh(false), Math.max(20, CFG.pollSeconds) * 1000);
+    setInterval(async () => {
+      if (document.visibilityState !== 'visible' || !state.open || !state.selected) return;
+      const before = chat.msgs.size;
+      await loadChat().catch(() => {});
+      if (chat.msgs.size !== before) updateChats();
+    }, 10000);
     document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && refresh(false));
   }
 
   // Exposed for debugging in the browser console.
-  window.MFLX = { state, refresh, version: '0.2.0' };
+  window.MFLX = { state, chat, refresh, version: '0.3.0' };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
