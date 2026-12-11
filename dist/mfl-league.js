@@ -1,4 +1,4 @@
-/*! mfl-league v0.3.0 | built 2026-12-11T17:43:37.471Z */
+/*! mfl-league v0.3.0 | built 2026-12-11T17:55:44.010Z */
 // ---- src/email-template.js ----
 /*!
  * Trade email template for the MFL trade panel.
@@ -679,11 +679,13 @@ ${rows}
   .${NS}-note{margin-top:12px;padding:8px 10px;background:var(--soft);border-left:3px solid var(--a);border-radius:0 8px 8px 0;font-style:italic;color:#334155}
   .${NS}-note b{display:block;font-style:normal;font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--a);margin-bottom:2px}
   .${NS}-card.${NS}-detail{background:none;border:0;padding:0;margin:0;box-shadow:none}
-  .${NS}-mod{background:var(--bg);border:1px solid #c3cdd9;border-radius:12px;padding:12px 14px;margin-bottom:10px;box-shadow:0 1px 2px rgba(15,23,42,.06)}
-  .${NS}-mod-h{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#475569;margin-bottom:8px}
-  .${NS}-dhead{border-left:4px solid var(--a)}
-  .${NS}-dhead strong{display:block;font-size:16px;margin:6px 0 2px}
-  .${NS}-dhead .${NS}-meta{text-align:left;white-space:normal}
+  .${NS}-mod{background:var(--bg);border:1px solid #c3cdd9;border-radius:12px;margin-bottom:10px;overflow:hidden;box-shadow:0 1px 2px rgba(15,23,42,.06)}
+  .${NS}-mod-h{display:flex;align-items:center;gap:8px;font-weight:700;font-size:13px;color:#fff;background:#1e293b;padding:10px 14px}
+  .${NS}-mod-b{padding:12px 14px}
+  .${NS}-dwho{font-size:15px;margin-bottom:4px}
+  .${NS}-dwho b{font-weight:700}
+  .${NS}-dhead .${NS}-meta{text-align:left;white-space:normal;line-height:1.6}
+  .${NS}-dhead .${NS}-meta b{color:var(--fg);font-weight:600}
   .${NS}-mdot{display:inline-block;width:3px;height:3px;border-radius:2px;background:#94a3b8;vertical-align:middle;margin:0 5px}
   .${NS}-mod .${NS}-acts{margin-top:0}
   .${NS}-vmod{padding:0;overflow:hidden}
@@ -709,11 +711,11 @@ ${rows}
   .${NS}-list{display:flex;flex-direction:column;gap:6px;max-height:38vh;overflow:auto;padding:2px 2px 14px;margin-bottom:14px;border-bottom:1px solid #cbd5e1}
   .${NS}-item{all:unset;box-sizing:border-box;cursor:pointer;display:block;background:var(--bg);border:1px solid #c3cdd9;border-radius:12px;padding:9px 11px;box-shadow:0 1px 2px rgba(15,23,42,.06)}
   .${NS}-item:hover{border-color:#94a3b8;background:#fff}
-  .${NS}-item.${NS}-sel{border-color:var(--a);box-shadow:0 0 0 3px rgba(37,99,235,.14)}
+  .${NS}-item.${NS}-sel{border-color:var(--a);box-shadow:0 0 0 1.5px var(--a),0 0 0 5px rgba(37,99,235,.15)}
   .${NS}-irow{display:flex;align-items:center;gap:8px}
   .${NS}-irow strong{flex:1;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .${NS}-pill{font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;padding:2px 7px;border-radius:999px;white-space:nowrap}
-  .${NS}-pill-in{background:#dbeafe;color:#1d4ed8} .${NS}-pill-out{background:#f1f5f9;color:#475569} .${NS}-pill-msg{background:#ede9fe;color:#6d28d9}
+  .${NS}-pill-in{background:#dbeafe;color:#1d4ed8} .${NS}-pill-out{background:#1e3a8a;color:#fff} .${NS}-pill-msg{background:#ede9fe;color:#6d28d9}
   .${NS}-isum{font-size:12px;color:var(--mut);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .${NS}-isum b{color:var(--fg);font-weight:600}
   .${NS}-imeta{font-size:11px;color:var(--mut);white-space:nowrap}
@@ -851,7 +853,7 @@ ${rows}
   const BUBBLE = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`;
   const msgTime = (ts) => new Date(ts * 1000).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 
-  const chatHeadHTML = (other) => `${BUBBLE}<span>Chat with ${esc(teamName(other))}</span>`;
+  const chatHeadHTML = () => `${BUBBLE}<span>Private Trade Chat</span>`;
   function threadHTML(other) {
     const msgs = thread(other);
     if (!msgs.length) return `<div class="${NS}-chat-empty">No messages yet. Only your two teams see these on MFL.</div>`;
@@ -923,6 +925,10 @@ ${rows}
     renderFab();
     if (!state.open) return;
     paintList();
+    body.querySelectorAll(`.${NS}-lastact`).forEach((b) => {
+      const t = state.trades.find((x) => x.id === b.dataset.tid);
+      if (t) b.textContent = sinceText(lastActivity(t));
+    });
     body.querySelectorAll(`.${NS}-chat`).forEach((div) => {
       const card = div.closest(`.${NS}-card`);
       paintChat(div, state.trades.find((x) => x.id === card?.dataset.id));
@@ -1102,7 +1108,7 @@ ${rows}
     const isNew = inc && !state.seen.has(t.id);
     return `<button class="${NS}-item ${sel}" data-key="${esc(it.key)}">
       <div class="${NS}-irow">${isNew ? `<span class="${NS}-dot" title="New"></span>` : ''}
-        <span class="${NS}-pill ${inc ? `${NS}-pill-in` : `${NS}-pill-out`}">${inc ? 'Offered by' : 'Offered to'}</span>
+        <span class="${NS}-pill ${inc ? `${NS}-pill-in` : `${NS}-pill-out`}">${inc ? 'Offer from' : 'Offer to'}</span>
         <strong>${esc(teamName(it.other))}</strong>${badge}<span class="${NS}-imeta">${esc(timeLeft(t.expires).replace('expires in ', ''))}</span></div>
       <div class="${NS}-isum">Get <b>${esc(names(get))}</b> &middot; Give <b>${esc(names(give))}</b></div></button>`;
   }
@@ -1135,6 +1141,15 @@ ${rows}
     };
   }
 
+  const lastActivity = (t) => {
+    const other = t.to === state.me ? t.from : t.to;
+    return Math.max(t.timestamp || 0, ...thread(other).map((m) => m.ts));
+  };
+  const sinceText = (ts) => {
+    const s = Math.max(0, Date.now() / 1000 - ts);
+    return `${Math.floor(s / 86400)}D, ${Math.floor((s % 86400) / 3600)}H`;
+  };
+
   function cardHTML(t) {
     const inc = t.to === state.me;
     const other = inc ? t.from : t.to;
@@ -1150,27 +1165,34 @@ ${rows}
     // The detail is a stack of separate modules: header, the deal, value calculator,
     // actions, chat. data-id stays on the wrapper for the action code.
     return `<div class="${NS}-card ${NS}-detail" data-id="${esc(t.id)}">
-      <div class="${NS}-mod ${NS}-dhead">
-        <span class="${NS}-pill ${inc ? `${NS}-pill-in` : `${NS}-pill-out`}">${inc ? 'Offered by' : 'Offered to'}</span>
-        <strong>Trade Talk with ${esc(teamName(other))}</strong>
-        <div class="${NS}-meta">Sent ${esc(ago(t.timestamp))}${left ? ` <span class="${NS}-mdot"></span> ${esc(left)}` : ''}</div>
+      <div class="${NS}-mod">
+        <div class="${NS}-mod-h">Trade Details</div>
+        <div class="${NS}-mod-b ${NS}-dhead">
+          <div class="${NS}-dwho">${inc ? 'Offer from' : 'Offer to'} <b>${esc(teamName(other))}</b></div>
+          <div class="${NS}-meta">Sent ${esc(ago(t.timestamp))}${left ? ` <span class="${NS}-mdot"></span> ${esc(left)}` : ''}</div>
+          <div class="${NS}-meta">Time since last activity: <b class="${NS}-lastact" data-tid="${esc(t.id)}">${esc(sinceText(lastActivity(t)))}</b></div>
+        </div>
       </div>
       <div class="${NS}-mod">
-        <div class="${NS}-mod-h">The deal</div>
+        <div class="${NS}-mod-h">The Deal</div>
+        <div class="${NS}-mod-b">
         <div class="${NS}-cols">
           <div class="${NS}-col ${NS}-get"><h4>You get</h4><ul>${assetList(get)}</ul></div>
           <div class="${NS}-col ${NS}-give"><h4>You give</h4><ul>${assetList(give)}</ul></div>
         </div>
         ${t.comments ? `<div class="${NS}-note"><b>Trade comment</b>&ldquo;${esc(t.comments)}&rdquo;</div>` : ''}
+        </div>
       </div>
       <div class="${NS}-mod ${NS}-vmod">
         <button class="${NS}-vbtn ${values.open.has(t.id) ? `${NS}-on` : ''}" data-values>${CHART}<span>${values.open.has(t.id) ? 'Hide' : 'See'} trade value calculator</span><i class="${NS}-chev"></i></button>
         <div class="${NS}-vslot"></div>
       </div>
       <div class="${NS}-mod">
-        <div class="${NS}-mod-h">${inc ? 'Your move' : 'Your offer'}</div>
-        <div class="${NS}-acts">${acts}</div>
-        <div class="${NS}-slot"></div>
+        <div class="${NS}-mod-h">${inc ? 'Your Move' : 'Your Offer'}</div>
+        <div class="${NS}-mod-b">
+          <div class="${NS}-acts">${acts}</div>
+          <div class="${NS}-slot"></div>
+        </div>
       </div>
       ${chatHTML(other)}
     </div>`;
@@ -1204,8 +1226,9 @@ ${rows}
       const it = items.find((x) => x.key === state.selected);
       html += `<div class="${NS}-sec">Active Trades (<span class="${NS}-sec-count">${items.length}</span>)</div><div class="${NS}-list"></div>`;
       html += it.trade ? cardHTML(it.trade)
-        : `<div class="${NS}-card ${NS}-detail"><div class="${NS}-mod ${NS}-dhead"><span class="${NS}-pill ${NS}-pill-msg">Message</span>
-            <strong>Trade Talk with ${esc(teamName(it.other))}</strong><div class="${NS}-meta">No open trade between your teams</div></div>${chatHTML(it.other)}</div>`;
+        : `<div class="${NS}-card ${NS}-detail"><div class="${NS}-mod"><div class="${NS}-mod-h">Messages</div>
+            <div class="${NS}-mod-b ${NS}-dhead"><div class="${NS}-dwho">With <b>${esc(teamName(it.other))}</b></div>
+            <div class="${NS}-meta">No open trade between your teams</div></div></div>${chatHTML(it.other)}</div>`;
     }
     body.innerHTML = html;
     paintList();
