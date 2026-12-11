@@ -360,7 +360,7 @@
   .${NS}-actas{padding:8px 18px;background:#fef3c7;border-bottom:1px solid #fde68a;font-size:12px;display:flex;gap:8px;align-items:center}
   .${NS}-actas select{font:inherit;padding:2px 4px}
   .${NS}-body{flex:1;overflow:auto;padding:14px;background:#e9eef4}
-  .${NS}-sec{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin:6px 4px 8px}
+  .${NS}-sec{font-size:12px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:#334155;margin:6px 4px 8px}
   .${NS}-card{background:var(--bg);border:1px solid #cbd5e1;border-radius:14px;padding:14px;margin-bottom:12px}
   .${NS}-card.${NS}-new{border-color:var(--a);box-shadow:0 0 0 3px rgba(37,99,235,.12)}
   .${NS}-ctop{display:flex;justify-content:space-between;gap:8px;margin-bottom:10px}
@@ -379,7 +379,17 @@
   .${NS}-asset span{display:block;font-weight:600}
   .${NS}-asset small{color:var(--mut);font-size:12px}
   .${NS}-muted{color:var(--mut)}
-  .${NS}-note{margin-top:10px;padding:8px 10px;background:var(--soft);border-radius:8px;font-style:italic;color:#334155}
+  .${NS}-note{margin-top:12px;padding:8px 10px;background:var(--soft);border-left:3px solid var(--a);border-radius:0 8px 8px 0;font-style:italic;color:#334155}
+  .${NS}-note b{display:block;font-style:normal;font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--a);margin-bottom:2px}
+  .${NS}-card.${NS}-detail{background:none;border:0;padding:0;margin:0;box-shadow:none}
+  .${NS}-mod{background:var(--bg);border:1px solid #c3cdd9;border-radius:12px;padding:12px 14px;margin-bottom:10px;box-shadow:0 1px 2px rgba(15,23,42,.06)}
+  .${NS}-mod-h{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#475569;margin-bottom:8px}
+  .${NS}-dhead{border-left:4px solid var(--a)}
+  .${NS}-dhead strong{display:block;font-size:16px;margin:6px 0 2px}
+  .${NS}-dhead .${NS}-meta{text-align:left;white-space:normal}
+  .${NS}-mdot{display:inline-block;width:3px;height:3px;border-radius:2px;background:#94a3b8;vertical-align:middle;margin:0 5px}
+  .${NS}-mod .${NS}-acts{margin-top:0}
+  .${NS}-vmod{padding:0;overflow:hidden}
   .${NS}-acts{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
   .${NS}-btn{all:unset;cursor:pointer;padding:8px 14px;border-radius:9px;font-weight:600;font-size:13px;border:1px solid var(--line);background:var(--bg)}
   .${NS}-btn:hover{background:var(--soft)}
@@ -400,7 +410,7 @@
   .${NS}-toast{position:fixed;bottom:84px;right:20px;z-index:2147483003;background:var(--fg);color:#fff;padding:10px 14px;border-radius:10px;
     box-shadow:0 8px 24px rgba(15,23,42,.25);animation:${NS}-drop .2s}
   .${NS}-list{display:flex;flex-direction:column;gap:6px;max-height:38vh;overflow:auto;padding:2px 2px 14px;margin-bottom:14px;border-bottom:1px solid #cbd5e1}
-  .${NS}-item{all:unset;box-sizing:border-box;cursor:pointer;display:block;background:var(--bg);border:1px solid #cbd5e1;border-radius:12px;padding:9px 11px}
+  .${NS}-item{all:unset;box-sizing:border-box;cursor:pointer;display:block;background:var(--bg);border:1px solid #c3cdd9;border-radius:12px;padding:9px 11px;box-shadow:0 1px 2px rgba(15,23,42,.06)}
   .${NS}-item:hover{border-color:#94a3b8;background:#fff}
   .${NS}-item.${NS}-sel{border-color:var(--a);box-shadow:0 0 0 3px rgba(37,99,235,.14)}
   .${NS}-irow{display:flex;align-items:center;gap:8px}
@@ -412,9 +422,12 @@
   .${NS}-imeta{font-size:11px;color:var(--mut);white-space:nowrap}
   .${NS}-dot{width:8px;height:8px;border-radius:4px;background:var(--a);flex:none}
   .${NS}-item .${NS}-badge{font-size:11px;min-width:18px;height:18px}
-  .${NS}-vbtn{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:6px;margin-top:10px;font-size:13px;font-weight:600;color:var(--a)}
-  .${NS}-vbtn:hover{text-decoration:underline}
-  .${NS}-vals{margin-top:10px;padding:10px;border:1px solid #cbd5e1;border-radius:10px;background:#f8fafc;font-size:13px}
+  .${NS}-vbtn{all:unset;box-sizing:border-box;cursor:pointer;display:flex;width:100%;align-items:center;gap:8px;padding:12px 14px;font-size:13px;font-weight:600;color:var(--a)}
+  .${NS}-vbtn:hover{background:#f8fafc}
+  .${NS}-vbtn span{flex:1}
+  .${NS}-chev{width:8px;height:8px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);margin:-4px 4px 0 0;transition:transform .15s}
+  .${NS}-vbtn.${NS}-on .${NS}-chev{transform:rotate(-135deg);margin-top:4px}
+  .${NS}-vals{padding:4px 14px 12px;border-top:1px solid var(--line);font-size:13px}
   .${NS}-vrow{display:flex;justify-content:space-between;gap:6px;padding:5px 0;border-bottom:1px dashed var(--line)}
   .${NS}-vrow span{display:block;font-weight:600}
   .${NS}-vrow small{color:var(--mut);font-size:11px}
@@ -431,8 +444,9 @@
   .${NS}-verdict.${NS}-up{color:var(--ok)} .${NS}-verdict.${NS}-down{color:var(--bad)} .${NS}-verdict.${NS}-even{color:#334155}
   .${NS}-vfoot{margin-top:6px;font-size:11px;color:var(--mut)}
   .${NS}-vfoot a{color:var(--a)}
-  .${NS}-chat{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
-  .${NS}-chat-head{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;color:var(--fg)}
+  .${NS}-chat{background:var(--bg);border:1px solid #c3cdd9;border-radius:12px;margin-bottom:10px;overflow:hidden;box-shadow:0 1px 2px rgba(15,23,42,.06)}
+  .${NS}-chat-head{display:flex;align-items:center;gap:8px;font-weight:700;font-size:13px;color:#fff;background:#1e293b;padding:10px 14px}
+  .${NS}-chatbody{padding:0 12px 12px}
   .${NS}-chat-tgl{all:unset;cursor:pointer;display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;color:var(--a)}
   .${NS}-chat-tgl:hover{text-decoration:underline}
   .${NS}-chat-tgl .${NS}-badge{font-size:11px;min-width:18px;height:18px}
@@ -835,18 +849,32 @@
          <button class="${NS}-btn ${NS}-bad" data-act="reject">Decline</button>
          <button class="${NS}-btn" data-act="counter">Counter</button>`
       : `<button class="${NS}-btn ${NS}-bad" data-act="revoke">Withdraw offer</button>`;
-    return `<div class="${NS}-card" data-id="${esc(t.id)}">
-      <div class="${NS}-ctop"><strong>Trade Talk with ${esc(teamName(other))}</strong>
-        <div class="${NS}-meta">${esc(ago(t.timestamp))}<br>${esc(timeLeft(t.expires))}</div></div>
-      <div class="${NS}-cols">
-        <div class="${NS}-col ${NS}-get"><h4>You get</h4><ul>${assetList(get)}</ul></div>
-        <div class="${NS}-col ${NS}-give"><h4>You give</h4><ul>${assetList(give)}</ul></div>
+    const left = timeLeft(t.expires);
+    // The detail is a stack of separate modules: header, the deal, value calculator,
+    // actions, chat. data-id stays on the wrapper for the action code.
+    return `<div class="${NS}-card ${NS}-detail" data-id="${esc(t.id)}">
+      <div class="${NS}-mod ${NS}-dhead">
+        <span class="${NS}-pill ${inc ? `${NS}-pill-in` : `${NS}-pill-out`}">${inc ? 'Offered by' : 'Offered to'}</span>
+        <strong>Trade Talk with ${esc(teamName(other))}</strong>
+        <div class="${NS}-meta">Sent ${esc(ago(t.timestamp))}${left ? ` <span class="${NS}-mdot"></span> ${esc(left)}` : ''}</div>
       </div>
-      ${t.comments ? `<div class="${NS}-note">&ldquo;${esc(t.comments)}&rdquo;</div>` : ''}
-      <button class="${NS}-vbtn" data-values>${CHART}<span>${values.open.has(t.id) ? 'Hide' : 'See'} trade value calculator</span></button>
-      <div class="${NS}-vslot"></div>
-      <div class="${NS}-acts">${acts}</div>
-      <div class="${NS}-slot"></div>
+      <div class="${NS}-mod">
+        <div class="${NS}-mod-h">The deal</div>
+        <div class="${NS}-cols">
+          <div class="${NS}-col ${NS}-get"><h4>You get</h4><ul>${assetList(get)}</ul></div>
+          <div class="${NS}-col ${NS}-give"><h4>You give</h4><ul>${assetList(give)}</ul></div>
+        </div>
+        ${t.comments ? `<div class="${NS}-note"><b>Trade comment</b>&ldquo;${esc(t.comments)}&rdquo;</div>` : ''}
+      </div>
+      <div class="${NS}-mod ${NS}-vmod">
+        <button class="${NS}-vbtn ${values.open.has(t.id) ? `${NS}-on` : ''}" data-values>${CHART}<span>${values.open.has(t.id) ? 'Hide' : 'See'} trade value calculator</span><i class="${NS}-chev"></i></button>
+        <div class="${NS}-vslot"></div>
+      </div>
+      <div class="${NS}-mod">
+        <div class="${NS}-mod-h">${inc ? 'Your move' : 'Your offer'}</div>
+        <div class="${NS}-acts">${acts}</div>
+        <div class="${NS}-slot"></div>
+      </div>
       ${chatHTML(other)}
     </div>`;
   }
@@ -879,7 +907,8 @@
       const it = items.find((x) => x.key === state.selected);
       html += `<div class="${NS}-sec">Active Trades (<span class="${NS}-sec-count">${items.length}</span>)</div><div class="${NS}-list"></div>`;
       html += it.trade ? cardHTML(it.trade)
-        : `<div class="${NS}-card"><div class="${NS}-ctop"><strong>Trade Talk with ${esc(teamName(it.other))}</strong></div>${chatHTML(it.other)}</div>`;
+        : `<div class="${NS}-card ${NS}-detail"><div class="${NS}-mod ${NS}-dhead"><span class="${NS}-pill ${NS}-pill-msg">Message</span>
+            <strong>Trade Talk with ${esc(teamName(it.other))}</strong><div class="${NS}-meta">No open trade between your teams</div></div>${chatHTML(it.other)}</div>`;
     }
     body.innerHTML = html;
     paintList();
@@ -893,6 +922,7 @@
         vb.onclick = () => {
           values.open.has(t.id) ? values.open.delete(t.id) : values.open.add(t.id);
           vb.querySelector('span').textContent = `${values.open.has(t.id) ? 'Hide' : 'See'} trade value calculator`;
+          vb.classList.toggle(`${NS}-on`, values.open.has(t.id));
           paintValues(card, t);
         };
         if (values.open.has(t.id)) paintValues(card, t);
