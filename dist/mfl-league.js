@@ -1,4 +1,4 @@
-/*! mfl-league v0.3.0 | built 2026-12-11T17:35:39.570Z */
+/*! mfl-league v0.3.0 | built 2026-12-11T17:38:01.012Z */
 // ---- src/email-template.js ----
 /*!
  * Trade email template for the MFL trade panel.
@@ -774,6 +774,7 @@ ${rows}
     state.open = open;
     drawer.classList.toggle(`${NS}-open`, open);
     if (open) {
+      values.open.clear(); // the value calculator starts closed every time the panel opens
       hideBanner();
       render();
       // mark incoming as seen shortly after opening, so the highlight is visible first

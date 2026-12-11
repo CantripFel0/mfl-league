@@ -477,6 +477,7 @@
     state.open = open;
     drawer.classList.toggle(`${NS}-open`, open);
     if (open) {
+      values.open.clear(); // the value calculator starts closed every time the panel opens
       hideBanner();
       render();
       // mark incoming as seen shortly after opening, so the highlight is visible first
