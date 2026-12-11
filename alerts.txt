@@ -1,0 +1,10 @@
+# Custom league alerts, emailed through MFL on the morning of the date.
+#
+# One alert per line:   date | who | title | details (optional)
+#   date     YYYY-MM-DD
+#   who      all, or franchise numbers separated by commas (0001,0004)
+#   details  optional; write \n for a line break
+#
+# Lines starting with # are ignored. Examples:
+# 2027-04-22 | all | The NFL Draft starts tonight! | Round 1 is at 8 PM ET.\nRookie draft prep starts now.
+# 2027-08-01 | all | League dues are due by Aug 15

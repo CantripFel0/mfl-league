@@ -115,3 +115,12 @@ add the following in MFL's commissioner appearance settings (header HTML):
   each browser caches messages it has seen, and one email per conversation per 15 minutes.
   Dev mode can't chat as another team (posts come from the commissioner); use MFL's Become Owner.
 - Fallback if MFL's chat proves unreliable: own store on Cloudflare.
+
+## Daily alerts job (2026-12-11)
+- GitHub Actions, once a day; MFL login stored as repository secrets (user chose this over
+  browser-only nudges so non-trade alerts are possible).
+- Trade nudges go to the team the offer is waiting on. "Activity" = offer time or the latest
+  private chat between the two teams (MFL keeps only recent chat).
+- MFL's league export has no draft or deadline dates; the job reads the `calendar` export.
+  Its exact fields are unverified until the first dry run with a real login.
+- Unverified: whether `APIKEY` works for `emailMessage` imports (exports accept it).
