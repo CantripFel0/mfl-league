@@ -428,7 +428,8 @@
   .${NS}-compose{display:flex;gap:6px;align-items:flex-end}
   .${NS}-compose textarea{flex:1;min-height:38px;max-height:120px;font:inherit;font-size:13px;padding:8px;border:1px solid var(--line);border-radius:10px;resize:vertical}
   .${NS}-chat-foot{display:flex;justify-content:space-between;font-size:11px;color:var(--mut);margin-top:4px}
-  @media (max-width:600px){.${NS}-drawer{width:100vw}.${NS}-fab span.${NS}-lbl{display:none}}
+  @media (max-width:600px){.${NS}-drawer{width:100vw}.${NS}-fab span.${NS}-lbl{display:none}
+    .${NS}-banner{left:12px;right:12px;transform:none;max-width:none;animation:none}}
   `;
 
   const ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h13l-4-4M17 17H4l4 4"/></svg>`;
