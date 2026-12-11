@@ -412,6 +412,25 @@
   .${NS}-imeta{font-size:11px;color:var(--mut);white-space:nowrap}
   .${NS}-dot{width:8px;height:8px;border-radius:4px;background:var(--a);flex:none}
   .${NS}-item .${NS}-badge{font-size:11px;min-width:18px;height:18px}
+  .${NS}-vbtn{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:6px;margin-top:10px;font-size:13px;font-weight:600;color:var(--a)}
+  .${NS}-vbtn:hover{text-decoration:underline}
+  .${NS}-vals{margin-top:10px;padding:10px;border:1px solid #cbd5e1;border-radius:10px;background:#f8fafc;font-size:13px}
+  .${NS}-vrow{display:flex;justify-content:space-between;gap:6px;padding:5px 0;border-bottom:1px dashed var(--line)}
+  .${NS}-vrow span{display:block;font-weight:600}
+  .${NS}-vrow small{color:var(--mut);font-size:11px}
+  .${NS}-vrow b{white-space:nowrap;font-variant-numeric:tabular-nums}
+  .${NS}-vrow i{color:var(--mut);font-weight:400}
+  .${NS}-vals .${NS}-col{display:flex;flex-direction:column}
+  .${NS}-vtot{display:flex;justify-content:space-between;padding-top:6px;margin-top:auto;font-weight:700}
+  .${NS}-vtot b{font-variant-numeric:tabular-nums}
+  .${NS}-vadj{margin-top:8px;font-size:12px;color:#334155}
+  .${NS}-vadj small{color:var(--mut)}
+  .${NS}-vbar{margin-top:10px;height:8px;border-radius:4px;background:#fecaca;overflow:hidden}
+  .${NS}-vbar i{display:block;height:100%;background:var(--ok)}
+  .${NS}-verdict{margin-top:6px;font-weight:700}
+  .${NS}-verdict.${NS}-up{color:var(--ok)} .${NS}-verdict.${NS}-down{color:var(--bad)} .${NS}-verdict.${NS}-even{color:#334155}
+  .${NS}-vfoot{margin-top:6px;font-size:11px;color:var(--mut)}
+  .${NS}-vfoot a{color:var(--a)}
   .${NS}-chat{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
   .${NS}-chat-head{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;color:var(--fg)}
   .${NS}-chat-tgl{all:unset;cursor:pointer;display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;color:var(--a)}
@@ -614,6 +633,139 @@
     return chatPartners().filter((id) => !withTrade.has(id) && (state.selected === `c:${id}` || unreadFrom(id).length || thread(id).some((m) => m.ts > week)));
   }
 
+  // ---------- trade values (FantasyCalc) ----------
+  // Dynasty values from FantasyCalc's free public API, loaded only when an owner opens
+  // the calculator on a trade. Draft picks get Early/Mid/Late from MFL's Power Rank page:
+  // the pick's original owner's projected draft slot (worst team = pick 1).
+  const VCFG = Object.assign({ isDynasty: true, numQbs: 1, numTeams: 12, ppr: 1 }, CFG.values || {});
+  const values = { byMfl: null, picks: null, ranks: null, loading: null, open: new Set() };
+  const CHART = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>`;
+
+  function loadValues() {
+    if (values.byMfl) return Promise.resolve();
+    if (values.loading) return values.loading;
+    values.loading = (async () => {
+      const qs = new URLSearchParams({ isDynasty: VCFG.isDynasty, numQbs: VCFG.numQbs, numTeams: VCFG.numTeams, ppr: VCFG.ppr });
+      const key = `${NS}:fc:${qs}`;
+      let list = null;
+      try { const c = JSON.parse(sessionStorage.getItem(key)); if (c && Date.now() - c.t < 20 * 60e3) list = c.d; } catch {}
+      if (!list) {
+        const r = await fetch(`https://api.fantasycalc.com/values/current?${qs}`, { credentials: 'omit' });
+        if (!r.ok) throw new Error(`FantasyCalc: HTTP ${r.status}`);
+        list = (await r.json()).map((x) => ({ mfl: String(x.player.mflId || ''), name: x.player.name, pos: x.player.position, age: x.player.maybeAge, value: x.value }));
+        try { sessionStorage.setItem(key, JSON.stringify({ t: Date.now(), d: list })); } catch {}
+      }
+      values.ranks = await loadPowerRanks().catch(() => null);
+      values.picks = new Map(list.filter((x) => x.pos === 'PICK').map((x) => [x.name.toLowerCase(), x]));
+      values.byMfl = new Map(list.filter((x) => x.pos !== 'PICK' && x.mfl).map((x) => [x.mfl, x]));
+    })().finally(() => { values.loading = null; });
+    return values.loading;
+  }
+
+  // MFL's Power Rank report (options O=101), best team first.
+  async function loadPowerRanks() {
+    const r = await fetch(`/${YEAR}/options?L=${LEAGUE}&O=101&SORT=PWR`, { credentials: 'include' });
+    const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+    const order = [];
+    for (const a of doc.querySelectorAll('table.report a[class*="franchise_"]')) {
+      const fid = (a.className.match(/franchise_(\d{4})/) || [])[1];
+      if (fid && !order.includes(fid)) order.push(fid);
+    }
+    return order.length ? order : null;
+  }
+
+  // Draft slot 1..n -> Early / Mid / Late (thirds of the league; 1-4, 5-8, 9-12 for 12 teams).
+  function tierForSlot(slot, n) {
+    const third = Math.ceil(n / 3);
+    return slot <= third ? 'Early' : slot <= third * 2 ? 'Mid' : 'Late';
+  }
+  function tierForTeam(fid) {
+    const order = values.ranks;
+    if (!order || !order.includes(fid)) return null;
+    const slot = order.length - order.indexOf(fid); // power rank #1 picks last
+    return tierForSlot(slot, order.length);
+  }
+
+  function pickValue(year, round, tier) {
+    const base = `${year} ${ordinal(round)}`.toLowerCase();
+    const hit = (tier && values.picks.get(`${base} (${tier.toLowerCase()})`)) || values.picks.get(base);
+    return hit || null;
+  }
+
+  // -> { name, sub, value|null }
+  function assetValue(a) {
+    let m;
+    if ((m = a.match(/^FP_(\d{4})_(\d{4})_(\d+)$/))) {
+      const tier = tierForTeam(m[1]);
+      const hit = pickValue(m[2], +m[3], tier);
+      const exact = hit && /\((early|mid|late)\)/i.test(hit.name);
+      return { name: `${m[2]} ${ordinal(+m[3])} round`, value: hit ? hit.value : null,
+        sub: `${teamName(m[1])}'s pick${exact ? ` · ${tier}` : ''}` };
+    }
+    if ((m = a.match(/^DP_(\d+)_(\d+)$/))) {
+      const tier = tierForSlot(+m[2] + 1, Object.keys(state.franchises).length || 12);
+      const hit = pickValue(YEAR, +m[1] + 1, tier);
+      return { name: assetLabel(a).main, value: hit ? hit.value : null, sub: `Draft pick · ${tier}` };
+    }
+    if (/^BB_/.test(a)) return { name: assetLabel(a).main, value: null, sub: 'Blind-bid dollars' };
+    const v = values.byMfl.get(a), l = assetLabel(a);
+    return { name: l.main, value: v ? v.value : null,
+      sub: [l.sub, v && v.age ? `age ${Math.floor(v.age)}` : ''].filter(Boolean).join(' · ') };
+  }
+
+  // Extra pieces in an uneven trade count half, so a 3-for-1 doesn't look better than it is.
+  function sideTotals(list, otherCount) {
+    const vals = list.map((x) => x.value || 0).sort((a, b) => b - a);
+    const raw = vals.reduce((n, v) => n + v, 0);
+    const adj = vals.reduce((n, v, i) => n + (i < otherCount ? v : v / 2), 0);
+    return { raw, adj: Math.round(adj) };
+  }
+
+  const fmt = (n) => Math.round(n).toLocaleString('en-US');
+  function valuesHTML(t) {
+    const inc = t.to === state.me;
+    const get = (inc ? t.giveUp : t.receive).map(assetValue);
+    const give = (inc ? t.receive : t.giveUp).map(assetValue);
+    const g = sideTotals(get, give.length), v = sideTotals(give, get.length);
+    const uneven = get.length !== give.length;
+    const a = uneven ? g.adj : g.raw, b = uneven ? v.adj : v.raw;
+    const diff = a - b, pct = Math.max(a, b) ? Math.round((Math.abs(diff) / Math.max(a, b)) * 100) : 0;
+    const share = a + b ? Math.round((a / (a + b)) * 100) : 50;
+    const verdict = !a && !b ? 'No values for these players'
+      : pct <= 5 ? `Fair trade (within ${pct}%)`
+      : diff > 0 ? `You gain +${fmt(diff)} (+${pct}%)` : `You give up ${fmt(-diff)} more (-${pct}%)`;
+    const vcls = !a && !b || pct <= 5 ? `${NS}-even` : diff > 0 ? `${NS}-up` : `${NS}-down`;
+    const rows = (list) => list.map((x) => `<div class="${NS}-vrow"><div><span>${esc(x.name)}</span>${x.sub ? `<small>${esc(x.sub)}</small>` : ''}</div>
+      <b>${x.value == null ? '<i>n/a</i>' : fmt(x.value)}</b></div>`).join('') || `<div class="${NS}-vrow ${NS}-muted"><div><span>Nothing</span></div><b></b></div>`;
+    const fmtTxt = `${VCFG.isDynasty ? 'Dynasty' : 'Redraft'}, ${VCFG.numQbs === 2 ? 'Superflex' : '1 QB'}, ${VCFG.numTeams} teams, ${VCFG.ppr ? `${VCFG.ppr} PPR` : 'standard'}`;
+    return `<div class="${NS}-vals">
+      <div class="${NS}-cols">
+        <div class="${NS}-col ${NS}-get"><h4>You get</h4>${rows(get)}
+          <div class="${NS}-vtot"><span>Total value</span><b>${fmt(g.raw)}</b></div></div>
+        <div class="${NS}-col ${NS}-give"><h4>You give</h4>${rows(give)}
+          <div class="${NS}-vtot"><span>Total value</span><b>${fmt(v.raw)}</b></div></div>
+      </div>
+      ${uneven ? `<div class="${NS}-vadj">Adjusted for ${get.length}-for-${give.length}: <b>${fmt(g.adj)}</b> vs <b>${fmt(v.adj)}</b> <small>(extra pieces count half)</small></div>` : ''}
+      <div class="${NS}-vbar"><i style="width:${share}%"></i></div>
+      <div class="${NS}-verdict ${vcls}">${esc(verdict)}</div>
+      <div class="${NS}-vfoot">Values from <a href="https://fantasycalc.com/trade-calculator" target="_blank" rel="noopener">FantasyCalc</a> (${esc(fmtTxt)}).
+        ${values.ranks ? 'Pick Early/Mid/Late from MFL Power Rank.' : 'Power Rank unavailable, so picks use the round average.'}</div>
+    </div>`;
+  }
+
+  async function paintValues(card, t) {
+    const slot = card.querySelector(`.${NS}-vslot`);
+    if (!slot) return;
+    if (!values.open.has(t.id)) { slot.innerHTML = ''; return; }
+    if (!values.byMfl) slot.innerHTML = `<div class="${NS}-vals ${NS}-muted">Loading trade values...</div>`;
+    try {
+      await loadValues();
+      if (values.open.has(t.id)) slot.innerHTML = valuesHTML(t);
+    } catch (e) {
+      slot.innerHTML = `<div class="${NS}-err">Couldn't load trade values: ${esc(e.message)}</div>`;
+    }
+  }
+
   // ---------- Active Trades list (top) ----------
   const otherOf = (t) => (t.to === state.me ? t.from : t.to);
   function listItems() {
@@ -690,6 +842,8 @@
         <div class="${NS}-col ${NS}-give"><h4>You give</h4><ul>${assetList(give)}</ul></div>
       </div>
       ${t.comments ? `<div class="${NS}-note">&ldquo;${esc(t.comments)}&rdquo;</div>` : ''}
+      <button class="${NS}-vbtn" data-values>${CHART}<span>${values.open.has(t.id) ? 'Hide' : 'See'} trade value calculator</span></button>
+      <div class="${NS}-vslot"></div>
       <div class="${NS}-acts">${acts}</div>
       <div class="${NS}-slot"></div>
       ${chatHTML(other)}
@@ -733,6 +887,15 @@
       card.querySelectorAll('[data-act]').forEach((b) => (b.onclick = () => openAction(card, t, b.dataset.act)));
       const div = card.querySelector(`.${NS}-chat`);
       if (div) wireChat(div, t);
+      const vb = card.querySelector('[data-values]');
+      if (vb) {
+        vb.onclick = () => {
+          values.open.has(t.id) ? values.open.delete(t.id) : values.open.add(t.id);
+          vb.querySelector('span').textContent = `${values.open.has(t.id) ? 'Hide' : 'See'} trade value calculator`;
+          paintValues(card, t);
+        };
+        if (values.open.has(t.id)) paintValues(card, t);
+      }
     });
   }
 

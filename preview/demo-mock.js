@@ -22,20 +22,20 @@
     '0005': 'Blitz Brigade', '0006': 'End Zone Elite', '0007': 'Red Zone Raiders', '0008': 'Pigskin Prophets',
   };
   const PLAYERS = {
-    '1001': ['Allen, Josh', 'QB', 'BUF'], '1002': ['Robinson, Bijan', 'RB', 'ATL'], '1003': ["Chase, Ja'Marr", 'WR', 'CIN'],
-    '1004': ['Wilson, Garrett', 'WR', 'NYJ'], '1005': ['Kelce, Travis', 'TE', 'KC'], '1006': ['Hall, Breece', 'RB', 'NYJ'],
-    '1007': ['Lamb, CeeDee', 'WR', 'DAL'], '1008': ['Gibbs, Jahmyr', 'RB', 'DET'], '1009': ['Hurts, Jalen', 'QB', 'PHI'],
-    '1010': ['Nacua, Puka', 'WR', 'LAR'], '1011': ['LaPorta, Sam', 'TE', 'DET'], '1012': ["Achane, De'Von", 'RB', 'MIA'],
-    '1013': ['Olave, Chris', 'WR', 'NO'], '1014': ['Pitts, Kyle', 'TE', 'ATL'], '1015': ['Henry, Derrick', 'RB', 'BAL'],
-    '1016': ['Brown, A.J.', 'WR', 'PHI'], '1017': ['Jackson, Lamar', 'QB', 'BAL'], '1018': ['Taylor, Jonathan', 'RB', 'IND'],
-    '1019': ['Waddle, Jaylen', 'WR', 'MIA'], '1020': ['Andrews, Mark', 'TE', 'BAL'], '1021': ['Nabers, Malik', 'WR', 'NYG'],
-    '1022': ['Pollard, Tony', 'RB', 'TEN'], '1023': ['Smith, DeVonta', 'WR', 'PHI'], '1024': ['Kincaid, Dalton', 'TE', 'BUF'],
+    '13589': ['Allen, Josh', 'QB', 'BUF'], '16161': ['Robinson, Bijan', 'RB', 'ATL'], '15281': ["Chase, Ja'Marr", 'WR', 'CIN'],
+    '15753': ['Wilson, Garrett', 'WR', 'NYJ'], '11244': ['Kelce, Travis', 'TE', 'KC'], '15708': ['Hall, Breece', 'RB', 'NYJ'],
+    '14832': ['Lamb, CeeDee', 'WR', 'DAL'], '16162': ['Gibbs, Jahmyr', 'RB', 'DET'], '14783': ['Hurts, Jalen', 'QB', 'PHI'],
+    '16211': ['Nacua, Puka', 'WR', 'LAR'], '16214': ['LaPorta, Sam', 'TE', 'DET'], '16167': ["Achane, De'Von", 'RB', 'MIA'],
+    '15754': ['Olave, Chris', 'WR', 'NO'], '1014': ['Pitts, Kyle', 'TE', 'ATL'], '12626': ['Henry, Derrick', 'RB', 'BAL'],
+    '14104': ['Brown, A.J.', 'WR', 'PHI'], '13593': ['Jackson, Lamar', 'QB', 'BAL'], '14802': ['Taylor, Jonathan', 'RB', 'IND'],
+    '15284': ['Waddle, Jaylen', 'WR', 'MIA'], '13671': ['Andrews, Mark', 'TE', 'BAL'], '16615': ['Nabers, Malik', 'WR', 'NYG'],
+    '14085': ['Pollard, Tony', 'RB', 'TEN'], '15282': ['Smith, DeVonta', 'WR', 'PHI'], '16213': ['Kincaid, Dalton', 'TE', 'BUF'],
   };
   const START_ROSTERS = {
-    '0001': ['1001', '1004', '1006', '1011', '1013', '1022'],
-    '0002': ['1002', '1009', '1019', '1014', '1024'],
-    '0003': ['1003', '1015', '1020'], '0004': ['1007', '1012', '1017'],
-    '0005': ['1008', '1016'], '0006': ['1010', '1018'], '0007': ['1005', '1021'], '0008': ['1023'],
+    '0001': ['13589', '15753', '15708', '16214', '15754', '14085'],
+    '0002': ['16161', '14783', '15284', '1014', '16213'],
+    '0003': ['15281', '12626', '13671'], '0004': ['14832', '16167', '13593'],
+    '0005': ['16162', '14104'], '0006': ['16211', '14802'], '0007': ['11244', '16615'], '0008': ['15282'],
   };
   const now = () => Math.floor(Date.now() / 1000);
   let rosters, trades, nextId, chatMsgs;
@@ -50,10 +50,10 @@
     nextId = 2001;
     trades = [
       // Incoming: Bijan Robinson for Garrett Wilson + a 2027 2nd. Expires in 20 hours.
-      { trade_id: String(nextId++), offeringteam: '0002', offeredto: ME, will_give_up: '1002', will_receive: '1004,FP_0001_2027_2',
+      { trade_id: String(nextId++), offeringteam: '0002', offeredto: ME, will_give_up: '16161', will_receive: '15753,FP_0001_2027_2',
         comments: 'Bijan for Wilson and your 2nd. RB depth is killing me.', timestamp: now() - 1800, expires: now() + 20 * 3600 },
       // Outgoing: Breece Hall for Travis Kelce. Older, so it doesn't trigger a new-offer email.
-      { trade_id: String(nextId++), offeringteam: ME, offeredto: '0007', will_give_up: '1006', will_receive: '1005',
+      { trade_id: String(nextId++), offeringteam: ME, offeredto: '0007', will_give_up: '15708', will_receive: '11244',
         comments: '', timestamp: now() - 4 * 3600, expires: now() + 3 * 86400 },
     ];
   }
@@ -130,6 +130,12 @@
     return xml('<status>OK</status>');
   }
 
+  // MFL's Power Rank report, best team first (used for Early/Mid/Late draft picks).
+  const POWER_ORDER = ['0003', '0007', '0001', '0005', '0002', '0008', '0004', '0006'];
+  const powerRankPage = () => new Response(`<html><body><table class="report">${POWER_ORDER.map((id) =>
+    `<tr><td class="franchisename"><a class="franchise_${id} " href="#">${FRANCHISES[id]}</a></td></tr>`).join('')}</table></body></html>`,
+    { headers: { 'Content-Type': 'text/html' } });
+
   const realFetch = window.fetch.bind(window);
   window.fetch = async (input, init = {}) => {
     const url = new URL(typeof input === 'string' ? input : input.url, location.href);
@@ -137,6 +143,7 @@
       ['league', 'players', 'pendingTrades', 'rosters'].includes(url.searchParams.get('TYPE'));
     const isImport = /\/\d{4}\/import$/.test(url.pathname); // every write is faked, so the demo never changes MFL
     if (/\/fflnetdynamic\d{4}\/\d+_chat\.xml$/.test(url.pathname)) return chatXml();
+    if (/\/\d{4}\/options$/.test(url.pathname) && url.searchParams.get('O') === '101') return powerRankPage();
     if (/\/\d{4}\/chat_save$/.test(url.pathname)) return chatSave(url.search);
     if (!isExport && !isImport) return realFetch(input, init);
     await new Promise((r) => setTimeout(r, 250)); // feel like a network call
