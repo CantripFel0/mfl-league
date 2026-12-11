@@ -171,10 +171,11 @@ async function tradeNudges() {
     const from = t.offeringteam, to = t.offeredto, id = t.trade_id;
     const expires = +t.expires || 0;
     const thread = chat.filter((m) => (m.from === from && m.to === to) || (m.from === to && m.to === from));
-    const lastActivity = Math.max(+t.timestamp || 0, ...thread.map((m) => m.ts));
+    // Only the receiving team's replies restart the clock, not the offering team's follow-ups.
+    const lastActivity = Math.max(+t.timestamp || 0, ...thread.filter((m) => m.from === to).map((m) => m.ts));
     const idle = Math.floor((NOW - lastActivity) / DAY);
     const left = expires - NOW;
-    const label = `  #${id} ${teamName(from)} -> ${teamName(to)}: idle ${idle}d${expires ? `, expires ${etWhen(expires)}` : ''}`;
+    const label = `  #${id} ${teamName(from)} -> ${teamName(to)}: no reply ${idle}d${expires ? `, expires ${etWhen(expires)}` : ''}`;
 
     let event = null, key = null;
     if (expires && left > 0 && left <= CONFIG.expiringHours * 3600) {

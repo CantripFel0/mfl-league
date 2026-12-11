@@ -66,8 +66,8 @@ document.head.appendChild(s);
 ## Daily alerts (GitHub Actions)
 `.github/workflows/daily.yml` runs `job/daily.js` every morning (8:17 AM ET in winter,
 9:17 AM in summer). It emails through MFL, like the panel:
-- **Trade nudges:** the team an offer is waiting on, after 2 and 5 days with no reply or
-  chat (chat restarts the clock), and once more when the offer expires within 36 hours.
+- **Trade nudges:** the team an offer is waiting on, after 2 and 5 days with no reply
+  (a chat message from that team restarts the clock), and once more when the offer expires within 36 hours.
 - **League calendar:** 10, 3 and 1 day before calendar events matching `calendarMatch`
   (draft, auction, deadlines, keepers), to every team.
 - **Custom alerts:** lines in [`alerts.txt`](alerts.txt), sent on their date.
