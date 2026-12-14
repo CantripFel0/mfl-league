@@ -288,6 +288,81 @@ ${rows}
     return { subject, preheader, html: html.replace(/<!--[\s\S]*?-->/g, '').replace(/>\s+</g, '><'), text };
   }
 
-  root.MFLXEmail = { buildTradeEmail, buildAlertEmail, EVENTS: Object.keys(EVENTS) };
+  // ---------- game-day lineup check ----------
+  // Status chip: BYE / O / D / IR / NA.
+  const STATUS_TXT = { BYE: 'Bye week', O: 'Out', D: 'Doubtful', IR: 'Injured Reserve', NA: 'Not available' };
+  const chip = (st) => {
+    const red = st !== 'D' && st !== 'BYE';
+    return `<span style="display:inline-block;min-width:26px;padding:2px 7px;border-radius:6px;text-align:center;background:${red ? C.redBg : C.amberBg};color:${red ? C.red : C.amber};font:800 12px ${FONT};">${esc(st)}</span>`;
+  };
+  const playerRows = (list) => list.map((x) => `
+        <tr>
+          <td style="padding:10px 0;border-top:1px solid ${C.line};vertical-align:top;width:44px;">${chip(x.status)}</td>
+          <td style="padding:10px 8px;border-top:1px solid ${C.line};font:15px/1.4 ${FONT};color:${C.ink};">
+            <b>${esc(x.name)}</b><br><span style="font-size:13px;color:${C.mute};">${esc([x.pos, x.team].filter(Boolean).join(' - '))}${x.detail ? ` - ${esc(x.detail)}` : ''}</span></td>
+          <td align="right" style="padding:10px 0;border-top:1px solid ${C.line};font:13px/1.4 ${FONT};color:${C.body};white-space:nowrap;">${esc(x.status === 'BYE' ? 'No game' : x.game || '')}</td>
+        </tr>`).join('');
+  const button = (link, text) => link ? `<table role="presentation" cellpadding="0" cellspacing="0"><tr>
+            <td style="border-radius:10px;background:${C.ink};">
+              <a href="${attr(link)}" style="display:inline-block;padding:14px 28px;font:700 15px ${FONT};color:#ffffff;text-decoration:none;border-radius:10px;">${esc(text)}</a>
+            </td></tr></table>` : '';
+  const finish = (html) => html.replace(/<!--[\s\S]*?-->/g, '').replace(/>\s+</g, '><');
+
+  // Owner: players in your starting lineup who won't play. d: { league, team, week, players:[{name,pos,team,status,detail,game}], link }
+  function buildLineupEmail(d) {
+    const n = d.players.length;
+    const subject = ascii(`Lineup alert: ${n} starter${n === 1 ? '' : 's'} may not play this week`);
+    const preheader = ascii(d.players.map((x) => `${x.name} (${x.status})`).join(', ')).slice(0, 120);
+    const rows = `
+        <tr><td class="px" style="padding:28px 28px 0;">
+          <span style="display:inline-block;padding:4px 10px;border-radius:999px;background:${C.redBg};color:${C.red};font:700 12px ${FONT};">Check your lineup</span>
+          <h1 style="margin:14px 0 6px;text-align:left;font:800 24px/1.25 ${FONT};color:${C.ink};">${esc(d.team)}, ${n === 1 ? 'a starter' : `${n} starters`} may not play</h1>
+          <div style="font:14px/1.5 ${FONT};color:${C.mute};">Week ${esc(d.week)} starting lineup</div>
+        </td></tr>
+        <tr><td class="px" style="padding:16px 28px 0;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${playerRows(d.players)}</table>
+          <p style="margin:12px 0 0;font:13px/1.5 ${FONT};color:${C.mute};">O = Out, D = Doubtful, IR = Injured Reserve, NA = Not available, BYE = team not playing this week.</p>
+        </td></tr>
+        <tr><td class="px" align="center" style="padding:22px 28px 30px;">${button(d.link, 'Fix my lineup')}</td></tr>`;
+    const html = page({ subject, preheader, kicker: 'Lineup alert', leagueName: d.league?.name, rows });
+    const text = [`${d.league?.name || ''} - Lineup alert`, '', ascii(`Week ${d.week}: these starters may not play:`),
+      ...d.players.map((x) => ascii(`  ${x.status}  ${x.name} (${x.pos} ${x.team}) ${x.status === 'BYE' ? 'no game' : x.game || ''}`)), '', d.link || ''].join('\n');
+    return { subject, preheader, html: finish(html), text };
+  }
+
+  // Commissioner: every team with a flagged starter. d: { league, week, day, teams:[{team, owner, email, phone, players}], link }
+  function buildLineupReport(d) {
+    const total = d.teams.reduce((n, t) => n + t.players.length, 0);
+    const subject = ascii(d.teams.length
+      ? `${d.day} lineup report: ${d.teams.length} team${d.teams.length === 1 ? '' : 's'}, ${total} starter${total === 1 ? '' : 's'} flagged`
+      : `${d.day} lineup report: all clear`);
+    const preheader = ascii(d.teams.map((t) => t.team).join(', ') || 'No starters flagged for today\'s games').slice(0, 120);
+    const contact = (t) => [t.owner, t.email, t.phone].filter(Boolean).map(esc).join('<br>') || 'No contact info on file';
+    const teams = d.teams.map((t) => `
+        <tr><td class="px" style="padding:16px 28px 0;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${C.line};border-radius:12px;">
+            <tr><td style="padding:12px 14px;background:${C.soft};border-radius:12px 12px 0 0;">
+              <div style="font:800 16px/1.3 ${FONT};color:${C.ink};">${esc(t.team)}</div>
+              <div style="margin-top:4px;font:13px/1.5 ${FONT};color:${C.body};">${contact(t)}</div>
+            </td></tr>
+            <tr><td style="padding:0 14px 4px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${playerRows(t.players)}</table></td></tr>
+          </table>
+        </td></tr>`).join('');
+    const rows = `
+        <tr><td class="px" style="padding:28px 28px 0;">
+          <span style="display:inline-block;padding:4px 10px;border-radius:999px;background:#eff6ff;color:${C.blue};font:700 12px ${FONT};">Commissioner</span>
+          <h1 style="margin:14px 0 6px;text-align:left;font:800 24px/1.25 ${FONT};color:${C.ink};">${esc(d.day)} lineup report</h1>
+          <div style="font:14px/1.5 ${FONT};color:${C.mute};">Week ${esc(d.week)} - starters in ${esc(d.day)}'s games who are Out, Doubtful, IR, Not available or on bye</div>
+        </td></tr>
+        ${teams || `<tr><td class="px" style="padding:16px 28px 0;font:15px/1.5 ${FONT};color:${C.body};">No flagged starters for today's games.</td></tr>`}
+        <tr><td class="px" align="center" style="padding:22px 28px 30px;">${button(d.link, 'Go to the league')}</td></tr>`;
+    const html = page({ subject, preheader, kicker: 'Lineup report', leagueName: d.league?.name, rows });
+    const text = [`${d.league?.name || ''} - ${d.day} lineup report`, '',
+      ...d.teams.flatMap((t) => [ascii(t.team), ...[t.owner, t.email, t.phone].filter(Boolean).map((x) => `  ${ascii(x)}`),
+        ...t.players.map((x) => ascii(`  ${x.status}  ${x.name} ${x.status === 'BYE' ? 'no game' : x.game || ''}`)), ''])].join('\n');
+    return { subject, preheader, html: finish(html), text };
+  }
+
+  root.MFLXEmail = { buildTradeEmail, buildAlertEmail, buildLineupEmail, buildLineupReport, EVENTS: Object.keys(EVENTS) };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.MFLXEmail;
 })(typeof window !== 'undefined' ? window : globalThis);

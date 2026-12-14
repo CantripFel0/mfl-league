@@ -3,9 +3,25 @@
   "league": "18912",
   "year": "auto",
   "live": false,
-  "sendTo": ["0001"],
-  "nudgeDays": [2, 5],
+  "sendTo": [
+    "0001"
+  ],
+  "nudgeDays": [
+    2,
+    5
+  ],
   "expiringHours": 36,
-  "calendarAlertDays": [10, 3, 1],
-  "calendarMatch": "draft|auction|deadline|keeper"
+  "calendarAlertDays": [
+    10,
+    3,
+    1
+  ],
+  "calendarMatch": "draft|auction|deadline|keeper",
+  "lineupStatuses": [
+    "D",
+    "IR",
+    "NA",
+    "O"
+  ],
+  "commissionerFranchise": "0001"
 }

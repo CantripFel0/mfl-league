@@ -9,6 +9,11 @@ on:
         description: 'Only show what would be sent'
         type: boolean
         default: true
+      lineup_day:
+        description: 'Run the lineup check as if it were this day (testing)'
+        type: choice
+        options: [today, Thu, Sat, Sun, Mon]
+        default: today
 
 permissions:
   contents: write   # to save job/state.json (what has been sent)
@@ -31,6 +36,7 @@ jobs:
           MFL_USERNAME: ${{ secrets.MFL_USERNAME }}
           MFL_PASSWORD: ${{ secrets.MFL_PASSWORD }}
           DRY_RUN: ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run) && '1' || '' }}
+          LINEUP_DAY: ${{ (github.event_name == 'workflow_dispatch' && inputs.lineup_day != 'today') && inputs.lineup_day || '' }}
       - name: Save what was sent
         if: always()
         run: |

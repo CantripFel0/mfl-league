@@ -1,4 +1,5 @@
-// Daily league job: trade nudges, MFL calendar reminders and custom alerts, all sent
+// Daily league job: trade nudges, MFL calendar reminders, custom alerts and game-day
+// lineup checks, all sent
 // through MFL's own email (emailMessage) to each franchise's email on file.
 //
 // Runs once a day on GitHub Actions (.github/workflows/daily.yml). Locally:
@@ -11,7 +12,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { buildTradeEmail, buildAlertEmail } = require('../src/email-template.js');
+const { buildTradeEmail, buildAlertEmail, buildLineupEmail, buildLineupReport } = require('../src/email-template.js');
 
 const HERE = __dirname;
 const CONFIG = JSON.parse(fs.readFileSync(path.join(HERE, 'config.json'), 'utf8'));
@@ -84,6 +85,7 @@ async function exportJSON(type, params = {}, year = YEAR) {
 }
 
 async function sendEmail(fid, subject, html) {
+  if (!/^\d{4}$/.test(String(fid)) || fid === '0000') throw new Error(`refusing to send without one franchise (got "${fid}")`);
   const body = new URLSearchParams(withAuth({ TYPE: 'emailMessage', L: LEAGUE, SEND_TO: fid, SUBJECT: subject, BODY: html }));
   const r = await fetch(`${HOST}/${YEAR}/import`, { method: 'POST', headers: headers(), body });
   const txt = await r.text();
@@ -103,14 +105,19 @@ function queue(key, to, email) {
 const allowed = (fid) => CONFIG.sendTo === 'all' || arr(CONFIG.sendTo).includes(fid);
 
 // ---------- league data ----------
-const league = { name: '', franchises: {}, url: '' };
+const league = { name: '', franchises: {}, owners: {}, url: '' };
 const teamName = (fid) => league.franchises[fid] || `Franchise ${+fid}`;
 const players = {};
 
 async function loadLeague() {
   const j = await exportJSON('league');
   league.name = j.league.name;
-  for (const f of arr(j.league.franchises?.franchise)) league.franchises[f.id] = f.name || `Franchise ${+f.id}`;
+  for (const f of arr(j.league.franchises?.franchise)) {
+    league.franchises[f.id] = f.name || `Franchise ${+f.id}`;
+    // Owner name, email and phone come back only for a commissioner login. Used only in
+    // the commissioner's lineup report; never written to the log (the repo is public).
+    league.owners[f.id] = { owner: f.owner_name || '', email: f.email || '', phone: f.phone || f.cell || f.cell2 || '' };
+  }
   league.url = `${HOST}/${YEAR}/home/${LEAGUE}`;
 }
 
@@ -262,6 +269,110 @@ function customAlerts() {
   }
 }
 
+// ---------- 4. game-day lineup check ----------
+// Thursday, Saturday, Sunday and Monday mornings: starters who are Out, Doubtful, on IR,
+// not available or on a bye. Each owner gets one email for their flagged starters; the
+// commissioner gets one report (not on Saturdays).
+const RUNS = {
+  Thu: { label: 'Thursday', days: ['Thu', 'Fri'], commish: true },
+  Sat: { label: 'Saturday', days: ['Sat', 'Sun', 'Mon'], commish: false },
+  Sun: { label: 'Sunday', days: ['Sun'], commish: true },
+  Mon: { label: 'Monday', days: ['Mon', 'Tue'], commish: true },
+};
+const etDow = (ts) => new Date(ts * 1000).toLocaleString('en-US', { weekday: 'short', timeZone: TZ });
+
+// MFL injury report status -> short code.
+function injuryCode(status) {
+  const st = String(status || '').trim();
+  if (/^IR\b/i.test(st)) return 'IR';
+  if (/^out$/i.test(st)) return 'O';
+  if (/^doubtful$/i.test(st)) return 'D';
+  if (/^(suspended|inactive|na|not active|retired|holdout)$/i.test(st)) return 'NA';
+  return '';
+}
+
+async function weekStarters(week) {
+  const byTeam = {};
+  const take = (f, list) => { if (f?.id && list.length) byTeam[f.id] = list; };
+  const j = await exportJSON('weeklyResults', { W: week });
+  const wr = j.weeklyResults || {};
+  for (const f of [...arr(wr.matchup).flatMap((m) => arr(m.franchise)), ...arr(wr.franchise)]) take(f, ids(f.starters));
+  if (Object.keys(byTeam).length) return byTeam;
+  // Fallback: live scoring lists every player with starter / nonstarter.
+  const l = (await exportJSON('liveScoring', { W: week, DETAILS: 1 })).liveScoring || {};
+  for (const f of [...arr(l.matchup).flatMap((m) => arr(m.franchise)), ...arr(l.franchise)]) {
+    take(f, arr(f.players?.player).filter((p) => p.status === 'starter').map((p) => p.id));
+  }
+  return byTeam;
+}
+
+async function lineupCheck() {
+  log('\nGame-day lineup check');
+  const dow = process.env.LINEUP_DAY || etDow(NOW); // LINEUP_DAY=Sun to test another day
+  const run = RUNS[dow];
+  if (!run) { log(`  not a check day (${dow})`); return; }
+
+  const sched = (await exportJSON('nflSchedule')).nflSchedule || {};
+  const week = sched.week;
+  const games = {}; // NFL team -> { kickoff, opp, home }
+  for (const m of arr(sched.matchup)) {
+    const [a, b] = arr(m.team);
+    if (!a || !b) continue;
+    games[a.id] = { kickoff: +m.kickoff, opp: b.id, home: a.isHome === '1' };
+    games[b.id] = { kickoff: +m.kickoff, opp: a.id, home: b.isHome === '1' };
+  }
+  const left = Object.values(games).filter((g) => g.kickoff > NOW && g.kickoff < NOW + 7 * DAY);
+  if (!week || !left.length) { log(`  no NFL games coming up (week ${week || '?'}) - skipping`); return; }
+  log(`  ${run.label} run, week ${week}: games on ${run.days.join('/')}${run.commish ? '' : ' (owners only)'}`);
+
+  const starters = await weekStarters(week);
+  if (!Object.keys(starters).length) { log('  no starting lineups visible for this week - skipping'); return; }
+
+  let inj = {};
+  try {
+    let j = await exportJSON('injuries', { W: week });
+    if (!arr(j.injuries?.injury).length) j = await exportJSON('injuries');
+    for (const x of arr(j.injuries?.injury)) inj[x.id] = x;
+  } catch (e) { log(`  injury report not available: ${e.message}`); }
+
+  await loadPlayers(Object.values(starters).flat());
+  const want = new Set(arr(CONFIG.lineupStatuses || ['D', 'IR', 'NA', 'O']));
+  const gameText = (g) => `${etShort(g.kickoff)} ET ${g.home ? 'vs' : '@'} ${g.opp}`;
+
+  const report = [];
+  for (const fid of Object.keys(league.franchises)) {
+    const flagged = [];
+    for (const pid of starters[fid] || []) {
+      const p = players[pid] || { name: `Player #${pid}`, pos: '', team: '' };
+      const g = games[p.team];
+      const code = !g ? 'BYE' : injuryCode(inj[pid]?.status);
+      if (code !== 'BYE' && !want.has(code)) continue;
+      // Injured players only for games in this run's window that haven't started.
+      // Bye players every run: their slot never locks, so it can still be fixed.
+      if (g && (g.kickoff <= NOW || !run.days.includes(etDow(g.kickoff)))) continue;
+      flagged.push({ name: p.name, pos: p.pos, team: p.team, status: code,
+        detail: code === 'BYE' ? '' : inj[pid]?.details || '', game: g ? gameText(g) : '' });
+    }
+    if (!flagged.length) continue;
+    log(`  ${teamName(fid)}: ${flagged.map((x) => `${x.name} (${x.status})`).join(', ')}`);
+    const email = buildLineupEmail({ league: { name: league.name, url: league.url }, team: teamName(fid), week, players: flagged,
+      link: `${HOST}/${YEAR}/options?L=${LEAGUE}&O=02&FRANCHISE=${fid}` });
+    queue(`lineup:${TODAY}:${fid}`, fid, email);
+    // Commissioner: today's games only; byes only in the Sunday report.
+    const forCommish = flagged.filter((x) => (x.status === 'BYE' ? dow === 'Sun' : true));
+    if (forCommish.length) report.push({ team: teamName(fid), ...(league.owners[fid] || {}), players: forCommish });
+  }
+  if (!report.length && run.commish) log('  nothing flagged for the commissioner report');
+  if (!run.commish) return;
+
+  const cf = String(CONFIG.commissionerFranchise || '').padStart(4, '0');
+  if (!league.franchises[cf] || cf === '0000') {
+    throw new Error(`commissionerFranchise "${CONFIG.commissionerFranchise || ''}" in job/config.json is not a team in this league`);
+  }
+  log(`  commissioner report (${report.length} team(s)) to ${teamName(cf)}`);
+  queue(`lineupreport:${TODAY}`, cf, buildLineupReport({ league: { name: league.name, url: league.url }, week, day: run.label, teams: report, link: league.url }));
+}
+
 // ---------- run ----------
 const state = loadState();
 
@@ -281,7 +392,7 @@ async function main() {
   if (!YEAR) throw new Error('League not found for any year tried');
   log(`League: ${league.name} (${YEAR}), ${Object.keys(league.franchises).length} teams`);
 
-  const steps = [tradeNudges, calendarAlerts, customAlerts];
+  const steps = [tradeNudges, calendarAlerts, customAlerts, lineupCheck];
   const failures = [];
   for (const step of steps) {
     try { await step(); } catch (e) { failures.push(`${step.name}: ${e.message}`); log(`  FAILED: ${e.message}`); }
