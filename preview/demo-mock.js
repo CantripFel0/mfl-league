@@ -45,6 +45,8 @@
       { from: '0002', to: ME, text: 'Sent you an offer for Bijan. I know Wilson is your WR1 but RB depth is killing me.', ts: now() - 1700 },
       { from: ME, to: '0002', text: 'Bijan is tempting. Is the 2nd a must?', ts: now() - 1500 },
       { from: '0002', to: ME, text: "Could do a 3rd instead if that gets it done. Let me know before tomorrow's waivers.", ts: now() - 1300 },
+      // A conversation with no open trade (shows under Conversations).
+      { from: '0005', to: ME, text: 'Any interest in moving Lamb? I have picks.', ts: now() - 5400 },
     ].map((m) => ({ ...m, id: chatId(m.ts) }));
     rosters = JSON.parse(JSON.stringify(START_ROSTERS));
     nextId = 2001;

@@ -1,4 +1,4 @@
-/*! mfl-league v0.3.0 | built 2026-12-11T17:55:44.010Z */
+/*! mfl-league v0.3.0 | built 2026-12-14T16:55:17.877Z */
 // ---- src/email-template.js ----
 /*!
  * Trade email template for the MFL trade panel.
@@ -290,7 +290,82 @@ ${rows}
     return { subject, preheader, html: html.replace(/<!--[\s\S]*?-->/g, '').replace(/>\s+</g, '><'), text };
   }
 
-  root.MFLXEmail = { buildTradeEmail, buildAlertEmail, EVENTS: Object.keys(EVENTS) };
+  // ---------- game-day lineup check ----------
+  // Status chip: BYE / O / D / IR / NA.
+  const STATUS_TXT = { BYE: 'Bye week', O: 'Out', D: 'Doubtful', IR: 'Injured Reserve', NA: 'Not available' };
+  const chip = (st) => {
+    const red = st !== 'D' && st !== 'BYE';
+    return `<span style="display:inline-block;min-width:26px;padding:2px 7px;border-radius:6px;text-align:center;background:${red ? C.redBg : C.amberBg};color:${red ? C.red : C.amber};font:800 12px ${FONT};">${esc(st)}</span>`;
+  };
+  const playerRows = (list) => list.map((x) => `
+        <tr>
+          <td style="padding:10px 0;border-top:1px solid ${C.line};vertical-align:top;width:44px;">${chip(x.status)}</td>
+          <td style="padding:10px 8px;border-top:1px solid ${C.line};font:15px/1.4 ${FONT};color:${C.ink};">
+            <b>${esc(x.name)}</b><br><span style="font-size:13px;color:${C.mute};">${esc([x.pos, x.team].filter(Boolean).join(' - '))}${x.detail ? ` - ${esc(x.detail)}` : ''}</span></td>
+          <td align="right" style="padding:10px 0;border-top:1px solid ${C.line};font:13px/1.4 ${FONT};color:${C.body};white-space:nowrap;">${esc(x.status === 'BYE' ? 'No game' : x.game || '')}</td>
+        </tr>`).join('');
+  const button = (link, text) => link ? `<table role="presentation" cellpadding="0" cellspacing="0"><tr>
+            <td style="border-radius:10px;background:${C.ink};">
+              <a href="${attr(link)}" style="display:inline-block;padding:14px 28px;font:700 15px ${FONT};color:#ffffff;text-decoration:none;border-radius:10px;">${esc(text)}</a>
+            </td></tr></table>` : '';
+  const finish = (html) => html.replace(/<!--[\s\S]*?-->/g, '').replace(/>\s+</g, '><');
+
+  // Owner: players in your starting lineup who won't play. d: { league, team, week, players:[{name,pos,team,status,detail,game}], link }
+  function buildLineupEmail(d) {
+    const n = d.players.length;
+    const subject = ascii(`Lineup alert: ${n} starter${n === 1 ? '' : 's'} may not play this week`);
+    const preheader = ascii(d.players.map((x) => `${x.name} (${x.status})`).join(', ')).slice(0, 120);
+    const rows = `
+        <tr><td class="px" style="padding:28px 28px 0;">
+          <span style="display:inline-block;padding:4px 10px;border-radius:999px;background:${C.redBg};color:${C.red};font:700 12px ${FONT};">Check your lineup</span>
+          <h1 style="margin:14px 0 6px;text-align:left;font:800 24px/1.25 ${FONT};color:${C.ink};">${esc(d.team)}, ${n === 1 ? 'a starter' : `${n} starters`} may not play</h1>
+          <div style="font:14px/1.5 ${FONT};color:${C.mute};">Week ${esc(d.week)} starting lineup</div>
+        </td></tr>
+        <tr><td class="px" style="padding:16px 28px 0;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${playerRows(d.players)}</table>
+          <p style="margin:12px 0 0;font:13px/1.5 ${FONT};color:${C.mute};">O = Out, D = Doubtful, IR = Injured Reserve, NA = Not available, BYE = team not playing this week.</p>
+        </td></tr>
+        <tr><td class="px" align="center" style="padding:22px 28px 30px;">${button(d.link, 'Fix my lineup')}</td></tr>`;
+    const html = page({ subject, preheader, kicker: 'Lineup alert', leagueName: d.league?.name, rows });
+    const text = [`${d.league?.name || ''} - Lineup alert`, '', ascii(`Week ${d.week}: these starters may not play:`),
+      ...d.players.map((x) => ascii(`  ${x.status}  ${x.name} (${x.pos} ${x.team}) ${x.status === 'BYE' ? 'no game' : x.game || ''}`)), '', d.link || ''].join('\n');
+    return { subject, preheader, html: finish(html), text };
+  }
+
+  // Commissioner: every team with a flagged starter. d: { league, week, day, teams:[{team, owner, email, phone, players}], link }
+  function buildLineupReport(d) {
+    const total = d.teams.reduce((n, t) => n + t.players.length, 0);
+    const subject = ascii(d.teams.length
+      ? `${d.day} lineup report: ${d.teams.length} team${d.teams.length === 1 ? '' : 's'}, ${total} starter${total === 1 ? '' : 's'} flagged`
+      : `${d.day} lineup report: all clear`);
+    const preheader = ascii(d.teams.map((t) => t.team).join(', ') || 'No starters flagged for today\'s games').slice(0, 120);
+    const contact = (t) => [t.owner, t.email, t.phone].filter(Boolean).map(esc).join('<br>') || 'No contact info on file';
+    const teams = d.teams.map((t) => `
+        <tr><td class="px" style="padding:16px 28px 0;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${C.line};border-radius:12px;">
+            <tr><td style="padding:12px 14px;background:${C.soft};border-radius:12px 12px 0 0;">
+              <div style="font:800 16px/1.3 ${FONT};color:${C.ink};">${esc(t.team)}</div>
+              <div style="margin-top:4px;font:13px/1.5 ${FONT};color:${C.body};">${contact(t)}</div>
+            </td></tr>
+            <tr><td style="padding:0 14px 4px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${playerRows(t.players)}</table></td></tr>
+          </table>
+        </td></tr>`).join('');
+    const rows = `
+        <tr><td class="px" style="padding:28px 28px 0;">
+          <span style="display:inline-block;padding:4px 10px;border-radius:999px;background:#eff6ff;color:${C.blue};font:700 12px ${FONT};">Commissioner</span>
+          <h1 style="margin:14px 0 6px;text-align:left;font:800 24px/1.25 ${FONT};color:${C.ink};">${esc(d.day)} lineup report</h1>
+          <div style="font:14px/1.5 ${FONT};color:${C.mute};">Week ${esc(d.week)} - starters in ${esc(d.day)}'s games who are Out, Doubtful, IR, Not available or on bye</div>
+        </td></tr>
+        ${teams || `<tr><td class="px" style="padding:16px 28px 0;font:15px/1.5 ${FONT};color:${C.body};">No flagged starters for today's games.</td></tr>`}
+        <tr><td class="px" align="center" style="padding:22px 28px 30px;">${button(d.link, 'Go to the league')}</td></tr>`;
+    const html = page({ subject, preheader, kicker: 'Lineup report', leagueName: d.league?.name, rows });
+    const text = [`${d.league?.name || ''} - ${d.day} lineup report`, '',
+      ...d.teams.flatMap((t) => [ascii(t.team), ...[t.owner, t.email, t.phone].filter(Boolean).map((x) => `  ${ascii(x)}`),
+        ...t.players.map((x) => ascii(`  ${x.status}  ${x.name} ${x.status === 'BYE' ? 'no game' : x.game || ''}`)), ''])].join('\n');
+    return { subject, preheader, html: finish(html), text };
+  }
+
+  root.MFLXEmail = { buildTradeEmail, buildAlertEmail, buildLineupEmail, buildLineupReport, EVENTS: Object.keys(EVENTS) };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.MFLXEmail;
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -708,7 +783,19 @@ ${rows}
   .${NS}-pick small{color:var(--mut);font-size:11px}
   .${NS}-toast{position:fixed;bottom:84px;right:20px;z-index:2147483003;background:var(--fg);color:#fff;padding:10px 14px;border-radius:10px;
     box-shadow:0 8px 24px rgba(15,23,42,.25);animation:${NS}-drop .2s}
-  .${NS}-list{display:flex;flex-direction:column;gap:6px;max-height:38vh;overflow:auto;padding:2px 2px 14px;margin-bottom:14px;border-bottom:1px solid #cbd5e1}
+  .${NS}-list{display:flex;flex-direction:column;gap:6px;max-height:38vh;overflow:auto;padding:10px}
+  .${NS}-lmod{background:#f1f5f9}
+  .${NS}-list-empty{font-size:13px;color:var(--mut);padding:2px 4px}
+  .${NS}-list-empty:empty{display:none}
+  .${NS}-list-empty a{color:var(--a)}
+  .${NS}-divider{height:1px;background:#94a3b8;margin:16px 2px 14px;opacity:.6}
+  .${NS}-exp-tgl{all:unset;box-sizing:border-box;cursor:pointer;display:flex;width:100%;align-items:center;gap:8px;padding:8px 4px;
+    font-size:12px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:#475569}
+  .${NS}-exp-tgl span{flex:1}
+  .${NS}-exp-tgl:hover{color:var(--fg)}
+  .${NS}-exp-tgl.${NS}-on .${NS}-chev{transform:rotate(-135deg);margin-top:4px}
+  .${NS}-exp-body{margin-top:8px}
+  .${NS}-muted{color:var(--mut)}
   .${NS}-item{all:unset;box-sizing:border-box;cursor:pointer;display:block;background:var(--bg);border:1px solid #c3cdd9;border-radius:12px;padding:9px 11px;box-shadow:0 1px 2px rgba(15,23,42,.06)}
   .${NS}-item:hover{border-color:#94a3b8;background:#fff}
   .${NS}-item.${NS}-sel{border-color:var(--a);box-shadow:0 0 0 1.5px var(--a),0 0 0 5px rgba(37,99,235,.15)}
@@ -1116,10 +1203,15 @@ ${rows}
     const list = body.querySelector(`.${NS}-list`);
     if (!list) return;
     const items = listItems();
-    list.innerHTML = items.map(itemHTML).join('');
-    list.querySelectorAll(`.${NS}-item`).forEach((b) => (b.onclick = () => select(b.dataset.key)));
-    const head = body.querySelector(`.${NS}-sec-count`);
-    if (head) head.textContent = items.length;
+    // Two lists: open trades, and conversations with teams you have no open trade with.
+    for (const el of body.querySelectorAll(`.${NS}-list`)) {
+      const mine = items.filter((it) => (el.dataset.kind === 't') === !!it.trade);
+      el.innerHTML = mine.map(itemHTML).join('') || `<div class="${NS}-list-empty">${el.dataset.kind === 't'
+        ? `No pending trades. <a href="/${YEAR}/options?L=${LEAGUE}&O=05">Propose a trade on MFL</a>` : ''}</div>`;
+      el.querySelectorAll(`.${NS}-item`).forEach((b) => (b.onclick = () => select(b.dataset.key)));
+      const head = body.querySelector(`.${NS}-sec-count[data-kind="${el.dataset.kind}"]`);
+      if (head) head.textContent = mine.length;
+    }
   }
   function select(key) {
     if (state.selected === key) return;
@@ -1198,6 +1290,28 @@ ${rows}
     </div>`;
   }
 
+  // ---------- Experimental (collapsible, closed by default) ----------
+  function experimentalHTML() {
+    const open = !!state.expOpen;
+    return `<div class="${NS}-divider"></div>
+      <div class="${NS}-exp">
+        <button class="${NS}-exp-tgl ${open ? `${NS}-on` : ''}" data-exp><span>Experimental</span><i class="${NS}-chev"></i></button>
+        <div class="${NS}-exp-body" ${open ? '' : 'hidden'}>
+          <div class="${NS}-mod"><div class="${NS}-mod-h">Negotiations</div>
+            <div class="${NS}-mod-b ${NS}-muted">Coming soon.</div></div>
+        </div>
+      </div>`;
+  }
+  function wireExperimental() {
+    const b = body.querySelector('[data-exp]');
+    if (!b) return;
+    b.onclick = () => {
+      state.expOpen = !state.expOpen;
+      b.classList.toggle(`${NS}-on`, state.expOpen);
+      b.nextElementSibling.hidden = !state.expOpen;
+    };
+  }
+
   // force=false (background check): leave the list alone while a confirm,
   // decline note or counter form is open, so the owner's input isn't wiped.
   // Background checks also skip the redraw when nothing changed, so a click
@@ -1219,19 +1333,23 @@ ${rows}
     lastSig = sig;
     renderActAs();
     let html = state.error ? `<div class="${NS}-err">${esc(state.error)}</div>` : '';
-    if (!items.length) {
-      html += `<div class="${NS}-empty">No pending trades.<br><br>
-        <a class="${NS}-btn" href="/${YEAR}/options?L=${LEAGUE}&O=05">Propose a trade on MFL</a></div>`;
-    } else {
-      const it = items.find((x) => x.key === state.selected);
-      html += `<div class="${NS}-sec">Active Trades (<span class="${NS}-sec-count">${items.length}</span>)</div><div class="${NS}-list"></div>`;
+    const nTrades = items.filter((x) => x.trade).length, nChats = items.length - nTrades;
+    html += `<div class="${NS}-mod ${NS}-lmod"><div class="${NS}-mod-h"><span>Active Trades (<span class="${NS}-sec-count" data-kind="t">${nTrades}</span>)</span></div>
+      <div class="${NS}-list" data-kind="t"></div></div>`;
+    if (nChats) html += `<div class="${NS}-mod ${NS}-lmod"><div class="${NS}-mod-h">${BUBBLE}<span>Conversations (<span class="${NS}-sec-count" data-kind="c">${nChats}</span>)</span></div>
+      <div class="${NS}-list" data-kind="c"></div></div>`;
+    const it = items.find((x) => x.key === state.selected);
+    if (it) {
+      html += `<div class="${NS}-divider"></div>`;
       html += it.trade ? cardHTML(it.trade)
-        : `<div class="${NS}-card ${NS}-detail"><div class="${NS}-mod"><div class="${NS}-mod-h">Messages</div>
+        : `<div class="${NS}-card ${NS}-detail"><div class="${NS}-mod"><div class="${NS}-mod-h">Conversation</div>
             <div class="${NS}-mod-b ${NS}-dhead"><div class="${NS}-dwho">With <b>${esc(teamName(it.other))}</b></div>
             <div class="${NS}-meta">No open trade between your teams</div></div></div>${chatHTML(it.other)}</div>`;
     }
+    html += experimentalHTML();
     body.innerHTML = html;
     paintList();
+    wireExperimental();
     body.querySelectorAll(`.${NS}-card`).forEach((card) => {
       const t = state.trades.find((x) => x.id === card.dataset.id);
       card.querySelectorAll('[data-act]').forEach((b) => (b.onclick = () => openAction(card, t, b.dataset.act)));
