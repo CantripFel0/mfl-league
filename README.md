@@ -23,11 +23,10 @@ MFL behaviour we've verified.
   New messages raise the badge and a banner; the other team gets at most one email per
   conversation every 15 minutes. `#mflx-chat=<franchise>` links open that conversation.
 - The panel has two collapsible sections: **Trade Activity** (active trades and the selected trade) and
-  **Negotiations** (Conversations, then the Negotiations module). One Private Trade Chat sits below both
-  and follows whatever trade or conversation is selected.
-- Each team has one entry: an open trade (Trade Activity), else an open negotiation, else a
-  Message (any non-negotiation chat in the last 7 days, or unread). The X on a Message entry
-  clears it in this browser until someone writes again.
+  **Negotiations** (open negotiations and the start form). One **Private Trade Chat** sits below both:
+  a team picker in its header switches between teams (one thread per team), a tag shows what that thread
+  is right now (Offer from / Offer to / Negotiation / Message), and a "New from" strip flags unread
+  messages from other teams.
 - **Negotiations > Start a trade chat:** pick a team, add their players (Interested in) and yours (Available assets), write a message
   (up to 1,000 characters, sent as several 200-character chat messages). It's kept in the
   same private League Chat, marked `[Negotiation] Get: Name (POS); ...`, `[Negotiation+] Give: ...` and `[Negotiation closed]`,

@@ -498,7 +498,18 @@
   .${NS}-offers{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px;font-size:12px;color:var(--mut)}
   .${NS}-otab{all:unset;cursor:pointer;padding:3px 9px;border-radius:999px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-weight:600}
   .${NS}-otab.${NS}-on{background:#1e293b;border-color:#1e293b;color:#fff}
-  .${NS}-chatwith{margin-left:auto;font-size:12px;font-weight:600;color:#cbd5e1;text-align:right}
+  .${NS}-chat-head{flex-wrap:wrap}
+  .${NS}-chat-head .${NS}-pill{font-size:9.5px}
+  .${NS}-chatpick{margin-left:auto;max-width:52%;font:inherit;font-size:12px;font-weight:600;padding:4px 6px;border-radius:7px;border:1px solid #475569;background:#fff;color:#0f172a;cursor:pointer}
+  .${NS}-chatnew{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 12px;background:#fffbeb;border-bottom:1px solid #fde68a;font-size:12px;font-weight:700;color:#92400e}
+  .${NS}-chatnew[hidden]{display:none}
+  .${NS}-newbtn{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:6px;padding:3px 4px 3px 10px;border-radius:999px;background:#fff;border:1px solid #f59e0b;color:#78350f;font-weight:700}
+  .${NS}-newbtn b{background:#dc2626;color:#fff;border-radius:999px;font-size:10px;min-width:16px;height:16px;display:grid;place-items:center;padding:0 4px}
+  .${NS}-newbtn:hover{background:#fef3c7}
+  .${NS}-pulse{width:9px;height:9px;border-radius:50%;background:#dc2626;box-shadow:0 0 0 0 rgba(220,38,38,.6);animation:${NS}-pulse 1.6s infinite}
+  @keyframes ${NS}-pulse{0%{box-shadow:0 0 0 0 rgba(220,38,38,.55)}70%{box-shadow:0 0 0 8px rgba(220,38,38,0)}100%{box-shadow:0 0 0 0 rgba(220,38,38,0)}}
+  .${NS}-negopen{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px;color:var(--mut);border-bottom:1px solid var(--line)}
+  .${NS}-ndot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#dc2626;margin-left:6px;vertical-align:middle}
   .${NS}-chat-none{padding:14px;font-size:13px;color:var(--mut);background:var(--bg)}
   .${NS}-chatbody{padding:0 12px 12px}
   .${NS}-chat-tgl{all:unset;cursor:pointer;display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;color:var(--a)}
@@ -694,7 +705,21 @@
   const BUBBLE = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`;
   const msgTime = (ts) => new Date(ts * 1000).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 
-  const chatHeadHTML = (other) => `${BUBBLE}<span>Private Trade Chat</span>${other ? `<small class="${NS}-chatwith">with ${esc(teamName(other))}</small>` : ''}`;
+  // The chat's tag says what the thread with this team is right now.
+  function tagHTML(it) {
+    if (!it) return '';
+    if (it.trade) {
+      const inc = it.trade.to === state.me;
+      return `<span class="${NS}-pill ${inc ? `${NS}-pill-in` : `${NS}-pill-out`}">${inc ? 'Offer from' : 'Offer to'}</span>`;
+    }
+    return it.neg ? `<span class="${NS}-pill ${NS}-pill-neg">Negotiation</span>` : `<span class="${NS}-pill ${NS}-pill-msg">Message</span>`;
+  }
+  const otherTeams = () => Object.keys(state.franchises).filter((id) => id !== state.me)
+    .sort((a, b) => teamName(a).localeCompare(teamName(b)));
+  const pickLabel = (id) => { const u = unreadFrom(id).length; return `${u ? '\u25CF ' : ''}${teamName(id)}${u ? ` (${u} new)` : ''}`; };
+  const chatHeadHTML = (other, it) => `${BUBBLE}<span>Private Trade Chat</span>${tagHTML(it)}
+    <select class="${NS}-chatpick" aria-label="Chat with"><option value="">${other ? 'Chat with&hellip;' : 'Pick a team&hellip;'}</option>
+      ${otherTeams().map((id) => `<option value="${esc(id)}" ${id === other ? 'selected' : ''}>${esc(pickLabel(id))}</option>`).join('')}</select>`;
   function threadHTML(other) {
     const msgs = thread(other);
     if (!msgs.length) return `<div class="${NS}-chat-empty">No messages yet. Only your two teams see these on MFL.</div>`;
@@ -729,8 +754,37 @@
       <button class="${NS}-btn ${NS}-pri" data-send>Send</button></div>
       <div class="${NS}-chat-foot"><span>Enter to send${long ? ' &middot; long messages go in parts' : ''}</span><span data-count>0/${max}</span></div>`;
   }
-  const chatHTML = (other, long) => `<div class="${NS}-chat" data-other="${esc(other)}" ${long ? 'data-long="1"' : ''}>
-      <div class="${NS}-chat-head">${chatHeadHTML(other)}</div><div class="${NS}-chatbody"></div></div>`;
+  const chatHTML = (other, long, it) => `<div class="${NS}-chat" data-other="${esc(other)}" ${long ? 'data-long="1"' : ''}>
+      <div class="${NS}-chat-head">${chatHeadHTML(other, it)}</div><div class="${NS}-chatnew"></div><div class="${NS}-chatbody"></div></div>`;
+
+  // Unread messages from teams you aren't looking at: a strip of buttons in the chat,
+  // and a dot plus count on the team in the picker.
+  function paintChatNav() {
+    const card = body.querySelector(`.${NS}-chatcard`);
+    if (!card) return;
+    const cur = card.querySelector(`.${NS}-chat`)?.dataset.other || '';
+    const pick = card.querySelector(`.${NS}-chatpick`);
+    if (pick && document.activeElement !== pick) {
+      for (const o of pick.options) if (o.value) o.textContent = pickLabel(o.value);
+    }
+    body.querySelectorAll('[data-negsel]').forEach((b) => {
+      const has = !!b.querySelector(`.${NS}-ndot`), want = !!unreadFrom(b.dataset.negsel).length;
+      if (want && !has) b.insertAdjacentHTML('beforeend', `<i class="${NS}-ndot"></i>`);
+      if (!want && has) b.querySelector(`.${NS}-ndot`).remove();
+    });
+    const strip = card.querySelector(`.${NS}-chatnew`);
+    if (!strip) return;
+    const fresh = otherTeams().filter((id) => id !== cur && unreadFrom(id).length);
+    strip.innerHTML = fresh.length ? `<span class="${NS}-pulse"></span><span>New from</span>${fresh.map((id) =>
+      `<button class="${NS}-newbtn" data-chatto="${esc(id)}">${esc(teamName(id))}<b>${unreadFrom(id).length}</b></button>`).join('')}` : '';
+    strip.hidden = !fresh.length;
+    strip.querySelectorAll('[data-chatto]').forEach((b) => (b.onclick = () => chatWith(b.dataset.chatto)));
+  }
+  // Show the one thread with a team: its trade, negotiation or plain messages.
+  function chatWith(id) {
+    const key = listItems().find((it) => it.other === id)?.key || `c:${id}`;
+    select(key, true);
+  }
 
   function paintChat(div, trade) {
     const other = div.dataset.other;
@@ -795,6 +849,7 @@
       const card = div.closest(`.${NS}-card`);
       paintChat(div, state.trades.find((x) => x.id === card?.dataset.id));
     });
+    paintChatNav();
   }
 
   // Open the panel on a conversation: the newest trade with that team, or the chat on its own.
@@ -973,10 +1028,13 @@
         || ts.find((x) => x.to === state.me && !state.seen.has(x.id)) || ts[0];
       return { key: `t:${t.id}`, trade: t, other, trades: ts, neg: negOpen(other) };
     });
-    return [
+    const items = [
       ...tradeItems,
       ...chatOnlyPartners().map((id) => { const n = negOpen(id); return { key: `${n ? 'n' : 'c'}:${id}`, other: id, neg: n }; }),
     ];
+    const sel = state.selected;
+    if (sel?.startsWith('c:') && !items.some((it) => it.other === sel.slice(2))) items.push({ key: sel, other: sel.slice(2) });
+    return items;
   }
   const selectedOther = () => {
     const k = state.selected;
@@ -1033,12 +1091,9 @@
       if (head) head.textContent = mine.length;
     }
   }
-  function select(key) {
-    if (state.selected === key) return;
-    state.selected = key;
-    render(true);
-    // Conversations and negotiations open in the Negotiations section.
-    const to = key.startsWith('n:') ? `.${NS}-negcard` : key.startsWith('c:') ? `.${NS}-chatcard` : null;
+  function select(key, toChat = false) {
+    if (state.selected !== key) { state.selected = key; render(true); }
+    const to = toChat ? `.${NS}-chatcard` : key.startsWith('n:') ? `.${NS}-negcard` : null;
     if (to) body.querySelector(to)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
 
@@ -1124,16 +1179,22 @@
       </div>`;
   }
   function negModuleHTML() {
-    return `<div class="${NS}-mod ${NS}-negmod"><div class="${NS}-mod-h"><span>Negotiations</span></div>
+    const open = otherTeams().filter((id) => negOpen(id));
+    const cur = selectedOther();
+    const list = open.length ? `<div class="${NS}-mod-b ${NS}-negopen"><span>Open with</span>${open.map((id) =>
+      `<button class="${NS}-otab ${id === cur ? `${NS}-on` : ''}" data-negsel="${esc(id)}">${esc(teamName(id))}${unreadFrom(id).length ? '<i class="' + NS + '-ndot"></i>' : ''}</button>`).join('')}</div>` : '';
+    return `<div class="${NS}-mod ${NS}-negmod"><div class="${NS}-mod-h"><span>Negotiations (${open.length})</span></div>
+        ${list}
         ${negSectionHTML()}
         <div class="${NS}-negform"></div></div>`;
   }
+  const negOpenCount = () => otherTeams().filter((id) => negOpen(id)).length;
   function negSectionHTML() {
     const other = selectedOther();
     const n = other && negOpen(other);
     if (!n) {
-      return `<div class="${NS}-mod-b ${NS}-muted ${NS}-small">Talk through a deal before anyone sends an offer. Open negotiations
-        show under Conversations above; pick one there, or start one below.</div>`;
+      return `<div class="${NS}-mod-b ${NS}-muted ${NS}-small">Talk through a deal before anyone sends an offer.
+        ${negOpenCount() ? 'Pick an open one above, or start a new one below.' : 'Start one below.'}</div>`;
     }
     const by = n.by === state.me ? 'You' : teamName(n.by);
     const sd = negSides(n);
@@ -1279,6 +1340,11 @@
 
   function wireSections() {
     wireNegCard();
+    body.querySelectorAll('[data-negsel]').forEach((b) => (b.onclick = () => {
+      const id = b.dataset.negsel;
+      select(listItems().find((it) => it.other === id)?.key || `n:${id}`);
+      body.querySelector(`.${NS}-negcard`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }));
     paintNegForm();
     body.querySelectorAll('[data-sec]').forEach((b) => (b.onclick = () => {
       const open = !secOpen(b.dataset.sec);
@@ -1307,32 +1373,33 @@
       // Only trades are picked on their own; conversations wait for a click.
       state.selected = (same || firstNew || items.find((it) => it.trade))?.key || null;
     }
-    if (state.selected && !state.selected.startsWith('t:')) state.expOpen = true;
+    if (state.selected?.startsWith('n:')) state.expOpen = true;
     if (state.selected?.startsWith('t:')) state.taOpen = true;
     const sig = JSON.stringify([state.me, state.error, state.trades, items.map((it) => it.key), state.selected]);
     if (!force && sig === lastSig) return updateChats();
     lastSig = sig;
     renderActAs();
     let html = state.error ? `<div class="${NS}-err">${esc(state.error)}</div>` : '';
-    const nTrades = items.filter((x) => x.trade).length, nChats = items.length - nTrades;
+    const nTrades = items.filter((x) => x.trade).length;
     const it = items.find((x) => x.key === state.selected);
     let trades = `<div class="${NS}-mod ${NS}-lmod"><div class="${NS}-mod-h"><span>Active Trades (<span class="${NS}-sec-count" data-kind="t">${nTrades}</span>)</span></div>
       <div class="${NS}-list" data-kind="t"></div></div>`;
     if (it?.trade) trades += `<div class="${NS}-divider"></div>${cardHTML(it.trade)}`;
-    let negs = `<div class="${NS}-mod ${NS}-lmod"><div class="${NS}-mod-h">${BUBBLE}<span>Conversations (<span class="${NS}-sec-count" data-kind="c">${nChats}</span>)</span></div>
-      <div class="${NS}-list" data-kind="c"></div></div>`;
-    negs += negModuleHTML();
+    const negs = negModuleHTML();
     html += sectionHTML('ta', 'Trade Activity', trades);
     html += `<div class="${NS}-divider"></div>`;
     html += sectionHTML('neg', 'Negotiations', negs);
     // One Private Trade Chat below both sections, for whatever is selected.
     html += `<div class="${NS}-divider"></div>`;
-    html += it ? `<div class="${NS}-card ${NS}-detail ${NS}-chatcard" data-id="${esc(it.trade?.id || '')}">${chatHTML(it.other, !it.trade && !!it.neg)}</div>`
-      : `<div class="${NS}-mod ${NS}-chatcard"><div class="${NS}-chat-head">${chatHeadHTML()}</div>
-          <div class="${NS}-chat-none">Pick a trade or conversation above to chat with that team.</div></div>`;
+    html += it ? `<div class="${NS}-card ${NS}-detail ${NS}-chatcard" data-id="${esc(it.trade?.id || '')}">${chatHTML(it.other, !it.trade && !!it.neg, it)}</div>`
+      : `<div class="${NS}-mod ${NS}-chatcard"><div class="${NS}-chat-head">${chatHeadHTML('', null)}</div><div class="${NS}-chatnew"></div>
+          <div class="${NS}-chat-none">Pick a team to chat with, or a trade above.</div></div>`;
     body.innerHTML = html;
     paintList();
     wireSections();
+    const pick = body.querySelector(`.${NS}-chatpick`);
+    if (pick) pick.onchange = () => { if (pick.value) { pick.blur(); chatWith(pick.value); } };
+    paintChatNav();
     body.querySelectorAll(`.${NS}-card`).forEach((card) => {
       const t = state.trades.find((x) => x.id === card.dataset.id);
       card.querySelectorAll('[data-act]').forEach((b) => (b.onclick = () => openAction(card, t, b.dataset.act)));
