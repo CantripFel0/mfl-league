@@ -66,7 +66,8 @@ async function login(year) {
   const body = new URLSearchParams({ USERNAME: user, PASSWORD: pass, XML: '1' });
   const r = await fetch(`https://api.myfantasyleague.com/${year}/login`, { method: 'POST', body });
   const txt = await r.text();
-  const m = txt.match(/cookie_value="([^"]+)"/);
+  // Success looks like <status MFL_USER_ID="...">OK</status>.
+  const m = txt.match(/MFL_USER_ID="([^"]+)"/) || txt.match(/cookie_value="([^"]+)"/);
   if (!m) throw new Error(`MFL login failed: ${txt.replace(/<[^>]+>/g, ' ').trim().slice(0, 200)}`);
   return { cookie: `MFL_USER_ID=${m[1]}` };
 }
