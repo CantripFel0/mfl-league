@@ -1,4 +1,4 @@
-/*! mfl-league v0.3.0 | built 2026-12-14T16:55:17.877Z */
+/*! mfl-league v0.3.0 | built 2026-12-14T17:04:18.459Z */
 // ---- src/email-template.js ----
 /*!
  * Trade email template for the MFL trade panel.
@@ -651,7 +651,7 @@ ${rows}
     .sort((a, b) => a.ts - b.ts);
   // Unread: their messages after the last time I opened the conversation or replied in it.
   const readUpTo = (other) => Math.max(chat.read[chatKey(other)] || 0, ...thread(other).filter((m) => m.from === state.me).map((m) => m.ts));
-  const unreadFrom = (other) => { const since = readUpTo(other); return thread(other).filter((m) => m.from === other && m.ts > since); };
+  const unreadFrom = (other) => { const since = readUpTo(other); return thread(other).filter((m) => m.from === other && m.ts > since && negKind(m.text) !== 'close'); };
   const chatPartners = () => [...new Set([...chat.msgs.values()]
     .filter((m) => m.to === state.me || m.from === state.me).map((m) => (m.from === state.me ? m.to : m.from)))]
     .filter((id) => id !== state.me && state.franchises[id]);
@@ -665,7 +665,7 @@ ${rows}
   // Dev mode posts as the commissioner, not the team being viewed, so chat can't be faked there.
   const chatBlocked = () => state.isCommish && state.me !== state.realMe;
 
-  async function sendChat(other, text, trade) {
+  async function sendChat(other, text, trade, { email = true } = {}) {
     const qs = `L=${LEAGUE}&MESSAGE=${escape(text).replace(/\+/g, '%2B')}&TO_FID=${other}&random=${Math.random().toString(36).slice(2, 8)}`;
     const r = await fetch(`/${YEAR}/chat_save?${qs}`, { credentials: 'include', cache: 'no-store' });
     const txt = await r.text();
@@ -677,7 +677,7 @@ ${rows}
     chat.msgs.set(lid, { id: lid, from: state.me, to: other, text, ts: now, local: true });
     await loadChat().then(dropLocalEchoes).catch(() => {});
     markRead(other);
-    emailChat(other, trade);
+    if (email) emailChat(other, trade);
   }
   function dropLocalEchoes() {
     const real = [...chat.msgs.values()].filter((m) => !m.local);
@@ -796,6 +796,24 @@ ${rows}
   .${NS}-exp-tgl.${NS}-on .${NS}-chev{transform:rotate(-135deg);margin-top:4px}
   .${NS}-exp-body{margin-top:8px}
   .${NS}-muted{color:var(--mut)}
+  .${NS}-small{font-size:12px;line-height:1.5}
+  .${NS}-pill-neg{background:#fef3c7;color:#92400e}
+  .${NS}-sys{align-self:center;max-width:92%;text-align:center;font-size:12px;color:#475569;background:#fffbeb;border:1px dashed #fcd34d;border-radius:10px;padding:6px 10px}
+  .${NS}-sys small{display:block;color:var(--mut);font-size:10px;margin-top:2px}
+  .${NS}-negtop{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .${NS}-x{all:unset;cursor:pointer;width:28px;height:28px;border-radius:8px;display:grid;place-items:center;font-size:20px;line-height:1;color:#475569;border:1px solid #cbd5e1;background:#fff}
+  .${NS}-x:hover{background:#fef2f2;color:var(--bad);border-color:#fecaca}
+  .${NS}-neglbl{margin:10px 0 6px;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#475569}
+  .${NS}-chips{display:flex;flex-wrap:wrap;gap:6px}
+  .${NS}-chip{display:inline-flex;align-items:center;gap:4px;padding:4px 9px;border-radius:999px;background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;font-size:12px;font-weight:600}
+  .${NS}-chip button{all:unset;cursor:pointer;font-size:14px;line-height:1;color:#64748b;padding:0 2px}
+  .${NS}-chip button:hover{color:var(--bad)}
+  .${NS}-negcard .${NS}-chat{margin:0 10px 10px}
+  .${NS}-negform{border-top:1px solid var(--line)}
+  .${NS}-negf select,.${NS}-negf textarea{display:block;width:100%;box-sizing:border-box;margin:0 0 8px;font:inherit;font-size:13px;padding:7px 8px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:var(--fg)}
+  .${NS}-negf textarea{resize:vertical;min-height:64px}
+  .${NS}-negbox{min-height:34px;align-items:center;padding:6px 8px;margin-bottom:8px;border:1px dashed #cbd5e1;border-radius:8px;background:#f8fafc}
+  .${NS}-negf .${NS}-acts{margin-top:8px}
   .${NS}-item{all:unset;box-sizing:border-box;cursor:pointer;display:block;background:var(--bg);border:1px solid #c3cdd9;border-radius:12px;padding:9px 11px;box-shadow:0 1px 2px rgba(15,23,42,.06)}
   .${NS}-item:hover{border-color:#94a3b8;background:#fff}
   .${NS}-item.${NS}-sel{border-color:var(--a);box-shadow:0 0 0 1.5px var(--a),0 0 0 5px rgba(37,99,235,.15)}
@@ -936,6 +954,65 @@ ${rows}
   }
   function hideBanner() { banner?.remove(); banner = null; }
 
+  // ---------- negotiations (experimental) ----------
+  // A negotiation is a private chat about some of the other team's players. It lives in
+  // MFL's League Chat like every other message, marked with plain text that still reads
+  // fine on MFL's own chat page:
+  //   [Negotiation] Name (POS); Name (POS)   starts it (more names follow as [Negotiation+] ...)
+  //   [Negotiation closed]                   wraps it up
+  // Both teams' panels read the same messages, so both see it open or closed. One per pair
+  // of teams: starting a new one closes the old one.
+  const NEG_OPEN = '[Negotiation]', NEG_MORE = '[Negotiation+]', NEG_CLOSE = '[Negotiation closed]';
+  const NEG_MAX = 1000; // a negotiation message is sent as several chat messages
+  const negKind = (t) => (t.startsWith(NEG_CLOSE) ? 'close' : t.startsWith(NEG_MORE) ? 'more' : t.startsWith(NEG_OPEN) ? 'open' : '');
+  const negNames = (t, k) => t.slice((k === 'more' ? NEG_MORE : NEG_OPEN).length).split(';').map((x) => x.trim()).filter(Boolean);
+  function negotiation(other) {
+    let n = null;
+    for (const m of thread(other)) {
+      const k = negKind(m.text);
+      if (k === 'open') n = { by: m.from, ts: m.ts, players: negNames(m.text, k), open: true, closedTs: 0 };
+      else if (k === 'more' && n?.open && n.by === m.from) n.players.push(...negNames(m.text, k));
+      else if (k === 'close') n = { ...(n || { players: [] }), open: false, closedTs: m.ts };
+    }
+    return n;
+  }
+  const negOpen = (other) => { const n = negotiation(other); return n?.open ? n : null; };
+
+  // Split text into chat-sized parts at spaces.
+  function splitText(text, max = CHAT_MAX) {
+    const parts = [];
+    let rest = text.trim();
+    while (rest.length > max) {
+      let cut = rest.lastIndexOf(' ', max);
+      if (cut < max / 2) cut = max;
+      parts.push(rest.slice(0, cut).trim());
+      rest = rest.slice(cut).trim();
+    }
+    if (rest) parts.push(rest);
+    return parts;
+  }
+  function negMarkers(names) {
+    const out = [];
+    let cur = NEG_OPEN, empty = true;
+    for (const nm of names) {
+      const add = `${empty ? ' ' : '; '}${nm}`;
+      if (!empty && (cur + add).length > CHAT_MAX) { out.push(cur); cur = `${NEG_MORE} ${nm}`; }
+      else cur += add;
+      empty = false;
+    }
+    out.push(cur);
+    return out;
+  }
+  // Several chat messages in order, then one email (not one per part).
+  async function sendParts(other, parts) {
+    if (parts.some((x) => /^:clear:/i.test(x))) throw new Error("that command isn't allowed here");
+    for (let i = 0; i < parts.length; i++) {
+      if (i) await new Promise((r) => setTimeout(r, 1100)); // MFL times messages to the second: keep them in order
+      await sendChat(other, parts[i], null, { email: false });
+    }
+    emailChat(other, null);
+  }
+
   // ---------- chat UI ----------
   const BUBBLE = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`;
   const msgTime = (ts) => new Date(ts * 1000).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
@@ -947,26 +1024,35 @@ ${rows}
     const since = readUpTo(other);
     return msgs.slice(-40).map((m) => {
       const mine = m.from === state.me;
+      const k = negKind(m.text);
+      if (k) {
+        const who = mine ? 'You' : esc(teamName(m.from));
+        const what = k === 'close' ? `${who} closed the negotiation`
+          : k === 'open' ? `${who} started a negotiation: <b>${esc(negNames(m.text, k).join(', '))}</b>`
+          : `<b>${esc(negNames(m.text, k).join(', '))}</b>`;
+        return `<div class="${NS}-sys">${what}<small>${esc(msgTime(m.ts))}</small></div>`;
+      }
       const fresh = !mine && m.ts > since;
       return `<div class="${NS}-msg ${mine ? `${NS}-mine` : `${NS}-them`} ${fresh ? `${NS}-fresh` : ''}">${esc(m.text)}<small>${mine ? 'You' : esc(teamName(m.from))} &middot; ${esc(msgTime(m.ts))}</small></div>`;
     }).join('');
   }
-  function composeHTML(other) {
+  function composeHTML(other, long) {
     if (chatBlocked()) {
       return `<div class="${NS}-chat-empty">Dev mode: chat would post as the commissioner. Use MFL's <b>Become Owner</b> to test chat as a team.</div>`;
     }
-    return `<div class="${NS}-compose"><textarea maxlength="${CHAT_MAX}" rows="1" placeholder="Message ${esc(teamName(other))}"></textarea>
+    const max = long ? NEG_MAX : CHAT_MAX;
+    return `<div class="${NS}-compose"><textarea maxlength="${max}" rows="1" placeholder="Message ${esc(teamName(other))}"></textarea>
       <button class="${NS}-btn ${NS}-pri" data-send>Send</button></div>
-      <div class="${NS}-chat-foot"><span>Enter to send</span><span data-count>0/${CHAT_MAX}</span></div>`;
+      <div class="${NS}-chat-foot"><span>Enter to send${long ? ' &middot; long messages go in parts' : ''}</span><span data-count>0/${max}</span></div>`;
   }
-  const chatHTML = (other) => `<div class="${NS}-chat" data-other="${esc(other)}">
+  const chatHTML = (other, long) => `<div class="${NS}-chat" data-other="${esc(other)}" ${long ? 'data-long="1"' : ''}>
       <div class="${NS}-chat-head">${chatHeadHTML(other)}</div><div class="${NS}-chatbody"></div></div>`;
 
   function paintChat(div, trade) {
     const other = div.dataset.other;
     const cb = div.querySelector(`.${NS}-chatbody`);
     if (!cb.querySelector(`.${NS}-thread`)) {
-      cb.innerHTML = `<div class="${NS}-thread"></div>${composeHTML(other)}`;
+      cb.innerHTML = `<div class="${NS}-thread"></div>${composeHTML(other, !!div.dataset.long)}`;
       wireCompose(div, other, trade);
     }
     const th = cb.querySelector(`.${NS}-thread`);
@@ -985,14 +1071,19 @@ ${rows}
     if (!ta) return;
     const count = div.querySelector('[data-count]');
     const btn = div.querySelector('[data-send]');
-    ta.oninput = () => { count.textContent = `${ta.value.length}/${CHAT_MAX}`; };
+    const long = !!div.dataset.long, max = long ? NEG_MAX : CHAT_MAX;
+    ta.oninput = () => {
+      const n = splitText(ta.value).length;
+      count.textContent = `${ta.value.length}/${max}${long && n > 1 ? ` (${n} messages)` : ''}`;
+    };
     const send = async () => {
       const text = ta.value.trim().replace(/\s+/g, ' ');
       if (!text) return;
       if (/^:clear:/i.test(text)) return toast("That command isn't allowed here");
       btn.disabled = ta.disabled = true;
       try {
-        await sendChat(other, text.slice(0, CHAT_MAX), trade);
+        if (long) await sendParts(other, splitText(text.slice(0, NEG_MAX)));
+        else await sendChat(other, text.slice(0, CHAT_MAX), trade);
         ta.value = '';
         ta.oninput();
       } catch (e) {
@@ -1035,7 +1126,15 @@ ${rows}
   function chatOnlyPartners() {
     const week = Date.now() / 1000 - 7 * 86400;
     const withTrade = new Set(state.trades.map((t) => (t.from === state.me ? t.to : t.from)));
-    return chatPartners().filter((id) => !withTrade.has(id) && (state.selected === `c:${id}` || unreadFrom(id).length || thread(id).some((m) => m.ts > week)));
+    return chatPartners().filter((id) => {
+      if (withTrade.has(id)) return false;
+      if (state.selected === `c:${id}` || state.selected === `n:${id}`) return true;
+      const n = negotiation(id);
+      if (n?.open) return true;
+      // A closed negotiation wraps the conversation up until someone writes again.
+      const after = n ? n.closedTs : 0;
+      return thread(id).some((m) => m.ts > after && !negKind(m.text) && m.ts > week) || unreadFrom(id).some((m) => m.ts > after);
+    });
   }
 
   // ---------- trade values (FantasyCalc) ----------
@@ -1176,7 +1275,7 @@ ${rows}
   function listItems() {
     return [
       ...state.trades.map((t) => ({ key: `t:${t.id}`, trade: t, other: otherOf(t) })),
-      ...chatOnlyPartners().map((id) => ({ key: `c:${id}`, other: id })),
+      ...chatOnlyPartners().map((id) => { const n = negOpen(id); return { key: `${n ? 'n' : 'c'}:${id}`, other: id, neg: n }; }),
     ];
   }
   const names = (ids) => ids.map((a) => assetLabel(a).main).join(', ') || 'Nothing';
@@ -1185,10 +1284,11 @@ ${rows}
     const badge = unread ? `<span class="${NS}-badge" title="${unread} new message${unread > 1 ? 's' : ''}">${unread}</span>` : '';
     const sel = state.selected === it.key ? `${NS}-sel` : '';
     if (!it.trade) {
-      const last = thread(it.other).at(-1);
+      const last = thread(it.other).filter((m) => !negKind(m.text)).at(-1);
+      const sum = it.neg ? `Players: ${it.neg.players.join(', ')}` : last ? last.text : '';
       return `<button class="${NS}-item ${sel}" data-key="${esc(it.key)}">
-        <div class="${NS}-irow"><span class="${NS}-pill ${NS}-pill-msg">Message</span><strong>${esc(teamName(it.other))}</strong>${badge}</div>
-        <div class="${NS}-isum">${esc(last ? last.text : '')}</div></button>`;
+        <div class="${NS}-irow"><span class="${NS}-pill ${it.neg ? `${NS}-pill-neg` : `${NS}-pill-msg`}">${it.neg ? 'Negotiation' : 'Message'}</span><strong>${esc(teamName(it.other))}</strong>${badge}</div>
+        <div class="${NS}-isum">${esc(sum)}</div></button>`;
     }
     const t = it.trade, inc = t.to === state.me;
     const get = inc ? t.giveUp : t.receive, give = inc ? t.receive : t.giveUp;
@@ -1217,6 +1317,8 @@ ${rows}
     if (state.selected === key) return;
     state.selected = key;
     render(true);
+    // Negotiations open in the Experimental section below.
+    if (key.startsWith('n:')) body.querySelector(`.${NS}-negcard`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   }
 
   function renderActAs() {
@@ -1297,12 +1399,150 @@ ${rows}
       <div class="${NS}-exp">
         <button class="${NS}-exp-tgl ${open ? `${NS}-on` : ''}" data-exp><span>Experimental</span><i class="${NS}-chev"></i></button>
         <div class="${NS}-exp-body" ${open ? '' : 'hidden'}>
-          <div class="${NS}-mod"><div class="${NS}-mod-h">Negotiations</div>
-            <div class="${NS}-mod-b ${NS}-muted">Coming soon.</div></div>
+          <div class="${NS}-mod ${NS}-negmod"><div class="${NS}-mod-h"><span>Negotiations</span></div>
+            ${negSectionHTML()}
+            <div class="${NS}-negform"></div></div>
         </div>
       </div>`;
   }
+  function negSectionHTML() {
+    const other = state.selected?.startsWith('n:') ? state.selected.slice(2) : null;
+    const n = other && negOpen(other);
+    if (!n) {
+      return `<div class="${NS}-mod-b ${NS}-muted ${NS}-small">Talk through a deal before anyone sends an offer. Open negotiations
+        show under Conversations; pick one there, or start one below.</div>`;
+    }
+    const by = n.by === state.me ? 'You' : teamName(n.by);
+    const whose = n.by === state.me ? teamName(other) : 'your';
+    return `<div class="${NS}-negcard" data-other="${esc(other)}">
+      <div class="${NS}-mod-b ${NS}-dhead">
+        <div class="${NS}-negtop"><div class="${NS}-dwho">With <b>${esc(teamName(other))}</b></div>
+          <button class="${NS}-x" data-negclose title="Close this negotiation" aria-label="Close this negotiation">&times;</button></div>
+        <div class="${NS}-meta">Started by ${esc(by)} &middot; ${esc(ago(n.ts))}</div>
+        <div class="${NS}-neglbl">${esc(whose === 'your' ? 'Your players' : `${whose}'s players`)}</div>
+        <div class="${NS}-chips">${n.players.map((x) => `<span class="${NS}-chip">${esc(x)}</span>`).join('')}</div>
+        <div class="${NS}-slot"></div>
+      </div>
+      ${chatHTML(other, true)}
+    </div>`;
+  }
+
+  // The "start a negotiation" form. Its contents live in state.negDraft, so a redraw keeps them.
+  const negState = { rosters: null, loading: null };
+  async function negRoster(fid) {
+    if (!negState.rosters) {
+      negState.loading = negState.loading || exportJSON('rosters').then((j) => {
+        negState.rosters = {};
+        for (const f of arr(j.rosters?.franchise)) negState.rosters[f.id] = arr(f.player).map((p) => p.id);
+      }).finally(() => { negState.loading = null; });
+      await negState.loading;
+    }
+    const ids = negState.rosters[fid] || [];
+    await loadPlayers(ids);
+    return ids;
+  }
+  const negLabel = (id) => { const l = assetLabel(id); return `${l.main.replace(/;/g, ',')}${l.sub ? ` (${l.sub.split(' · ')[0]})` : ''}`; };
+
+  async function paintNegForm() {
+    const box = body.querySelector(`.${NS}-negform`);
+    if (!box) return;
+    const d = (state.negDraft = state.negDraft || { team: '', players: [], text: '' });
+    if (chatBlocked()) {
+      box.innerHTML = `<div class="${NS}-mod-b ${NS}-muted ${NS}-small">Dev mode: negotiations would post as the commissioner.</div>`;
+      return;
+    }
+    if (!d.formOpen) {
+      box.innerHTML = `<div class="${NS}-mod-b ${NS}-negnew"><button class="${NS}-btn" data-negnew>+ Start a negotiation</button></div>`;
+      box.querySelector('[data-negnew]').onclick = () => { d.formOpen = true; paintNegForm(); };
+      return;
+    }
+    const teams = Object.keys(state.franchises).filter((id) => id !== state.me).sort((a, b) => teamName(a).localeCompare(teamName(b)));
+    let roster = [], loading = false;
+    if (d.team) {
+      if (negState.rosters) roster = await negRoster(d.team);
+      else { loading = true; negRoster(d.team).then(paintNegForm).catch((e) => toast(`Couldn't load rosters: ${e.message}`)); }
+    }
+    const avail = roster.filter((id) => !d.players.includes(id)).sort((a, b) => negLabel(a).localeCompare(negLabel(b)));
+    const parts = d.text.trim() ? splitText(d.text).length : 0;
+    box.innerHTML = `<div class="${NS}-mod-b ${NS}-negf">
+      <div class="${NS}-neglbl">Start a negotiation</div>
+      <select data-negteam><option value="">Pick a team&hellip;</option>${teams.map((id) => `<option value="${id}" ${id === d.team ? 'selected' : ''}>${esc(teamName(id))}</option>`).join('')}</select>
+      <select data-negplayer ${d.team && !loading ? '' : 'disabled'}><option value="">${loading ? 'Loading roster&hellip;' : d.team ? 'Add one of their players&hellip;' : 'Pick a team first'}</option>
+        ${avail.map((id) => `<option value="${esc(id)}">${esc(negLabel(id))}</option>`).join('')}</select>
+      <div class="${NS}-chips ${NS}-negbox">${d.players.length ? d.players.map((id) => `<span class="${NS}-chip">${esc(negLabel(id))}<button data-negrm="${esc(id)}" title="Remove" aria-label="Remove">&times;</button></span>`).join('')
+        : `<span class="${NS}-muted ${NS}-small">No players added yet</span>`}</div>
+      <textarea data-negtext maxlength="${NEG_MAX}" rows="3" placeholder="Your message (optional)">${esc(d.text)}</textarea>
+      <div class="${NS}-chat-foot"><span>Long messages go in parts</span><span data-negcount>${d.text.length}/${NEG_MAX}${parts > 1 ? ` (${parts} messages)` : ''}</span></div>
+      <div class="${NS}-slot"></div>
+      <div class="${NS}-acts"><button class="${NS}-btn ${NS}-pri" data-negstart>Start negotiation</button><button class="${NS}-btn" data-negcancel>Cancel</button></div>
+    </div>`;
+    box.querySelector('[data-negteam]').onchange = (e) => { d.team = e.target.value; d.players = []; paintNegForm(); };
+    box.querySelector('[data-negplayer]').onchange = (e) => { if (e.target.value) { d.players.push(e.target.value); paintNegForm(); } };
+    box.querySelectorAll('[data-negrm]').forEach((b) => (b.onclick = () => { d.players = d.players.filter((x) => x !== b.dataset.negrm); paintNegForm(); }));
+    const ta = box.querySelector('[data-negtext]');
+    ta.oninput = () => {
+      d.text = ta.value;
+      const n = d.text.trim() ? splitText(d.text).length : 0;
+      box.querySelector('[data-negcount]').textContent = `${d.text.length}/${NEG_MAX}${n > 1 ? ` (${n} messages)` : ''}`;
+    };
+    box.querySelector('[data-negcancel]').onclick = () => { state.negDraft = null; paintNegForm(); };
+    box.querySelector('[data-negstart]').onclick = () => startNegotiation(box);
+  }
+
+  async function startNegotiation(box, replace = false) {
+    const d = state.negDraft;
+    if (!d.team || !d.players.length) return toast('Pick a team and at least one of their players');
+    const slot = box.querySelector(`.${NS}-slot`);
+    if (negOpen(d.team) && !replace) {
+      slot.dataset.open = 'neg';
+      slot.innerHTML = `<div class="${NS}-confirm">You already have a negotiation open with <b>${esc(teamName(d.team))}</b>.
+        Starting this one closes it.<div class="${NS}-acts"><button class="${NS}-btn ${NS}-pri" data-yes>Replace it</button><button class="${NS}-btn" data-no>Cancel</button></div></div>`;
+      slot.querySelector('[data-yes]').onclick = () => startNegotiation(box, true);
+      slot.querySelector('[data-no]').onclick = () => { slot.innerHTML = ''; slot.dataset.open = ''; };
+      return;
+    }
+    const other = d.team;
+    const parts = [...(replace ? [NEG_CLOSE] : []), ...negMarkers(d.players.map(negLabel)), ...splitText(d.text.replace(/\s+/g, ' ').slice(0, NEG_MAX))];
+    box.querySelectorAll('button, select, textarea').forEach((x) => (x.disabled = true));
+    slot.dataset.open = 'neg';
+    slot.innerHTML = `<div class="${NS}-confirm ${NS}-muted">Sending ${parts.length} message${parts.length > 1 ? 's' : ''}&hellip;</div>`;
+    try {
+      await sendParts(other, parts);
+      state.negDraft = null;
+      state.selected = `n:${other}`;
+      render(true);
+      body.querySelector(`.${NS}-negcard`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    } catch (e) {
+      toast(`Negotiation not sent: ${e.message}`);
+      render(true);
+    }
+  }
+
+  function wireNegCard() {
+    const card = body.querySelector(`.${NS}-negcard`);
+    if (!card) return;
+    const other = card.dataset.other;
+    paintChat(card.querySelector(`.${NS}-chat`));
+    card.querySelector('[data-negclose]').onclick = () => {
+      const slot = card.querySelector(`.${NS}-slot`);
+      slot.dataset.open = 'neg';
+      slot.innerHTML = `<div class="${NS}-confirm">Close this negotiation with <b>${esc(teamName(other))}</b>? They'll see it closed in your chat.
+        <div class="${NS}-acts"><button class="${NS}-btn ${NS}-bad" data-yes>Close it</button><button class="${NS}-btn" data-no>Cancel</button></div></div>`;
+      slot.querySelector('[data-no]').onclick = () => { slot.innerHTML = ''; slot.dataset.open = ''; };
+      slot.querySelector('[data-yes]').onclick = async (e) => {
+        e.target.disabled = true;
+        try {
+          await sendChat(other, NEG_CLOSE, null, { email: false });
+          state.selected = null;
+        } catch (err) { toast(`Couldn't close it: ${err.message}`); }
+        render(true);
+      };
+    };
+  }
+
   function wireExperimental() {
+    wireNegCard();
+    paintNegForm();
     const b = body.querySelector('[data-exp]');
     if (!b) return;
     b.onclick = () => {
@@ -1321,13 +1561,16 @@ ${rows}
     renderFab();
     if (!state.open) return renderActAs();
     if (!force && body.querySelector(`.${NS}-slot[data-open]:not([data-open=""])`)) return updateChats();
-    const typing = [...body.querySelectorAll(`.${NS}-compose textarea`)].some((t) => t.value || t === document.activeElement);
+    const typing = [...body.querySelectorAll('textarea, select')].some((t) => (t.tagName === 'TEXTAREA' && t.value) || t === document.activeElement);
     if (!force && typing) return updateChats();
     const items = listItems();
     if (!items.some((it) => it.key === state.selected)) {
+      // Same team, but a negotiation started or ended: keep it selected.
+      const same = state.selected && !state.selected.startsWith('t:') && items.find((it) => !it.trade && it.other === state.selected.slice(2));
       const firstNew = items.find((it) => it.trade && it.trade.to === state.me && !state.seen.has(it.trade.id));
-      state.selected = (firstNew || items[0])?.key || null;
+      state.selected = (same || firstNew || items.find((it) => !it.neg))?.key || null;
     }
+    if (state.selected?.startsWith('n:')) state.expOpen = true;
     const sig = JSON.stringify([state.me, state.error, state.trades, items.map((it) => it.key), state.selected]);
     if (!force && sig === lastSig) return updateChats();
     lastSig = sig;
@@ -1339,7 +1582,7 @@ ${rows}
     if (nChats) html += `<div class="${NS}-mod ${NS}-lmod"><div class="${NS}-mod-h">${BUBBLE}<span>Conversations (<span class="${NS}-sec-count" data-kind="c">${nChats}</span>)</span></div>
       <div class="${NS}-list" data-kind="c"></div></div>`;
     const it = items.find((x) => x.key === state.selected);
-    if (it) {
+    if (it && !it.neg) {
       html += `<div class="${NS}-divider"></div>`;
       html += it.trade ? cardHTML(it.trade)
         : `<div class="${NS}-card ${NS}-detail"><div class="${NS}-mod"><div class="${NS}-mod-h">Conversation</div>

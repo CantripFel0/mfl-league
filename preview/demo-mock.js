@@ -121,12 +121,16 @@
     "Ha, no chance on that one. Try me with someone else.",
     'Deal is close. Send me a counter and I will look at it.',
   ];
+  const replyTimers = {};
   function chatSave(search) {
     const raw = (k) => (search.match(new RegExp(`[?&]${k}=([^&]*)`)) || [])[1] || '';
     const to = raw('TO_FID'), text = unescape(raw('MESSAGE'));
     chatMsgs.push({ id: chatId(now()), from: ME, to, text, ts: now() });
-    // The other team "replies" a few seconds later so the alerts can be seen.
-    setTimeout(() => {
+    // The other team "replies" a few seconds later so the alerts can be seen: once per
+    // burst of messages (a negotiation sends several), and never to a close.
+    if (/^\[Negotiation closed\]/.test(text)) return xml('<status>OK</status>');
+    clearTimeout(replyTimers[to]);
+    replyTimers[to] = setTimeout(() => {
       chatMsgs.push({ id: chatId(now()), from: to, to: ME, text: REPLIES[Math.floor(Math.random() * REPLIES.length)], ts: now() });
     }, 6000);
     return xml('<status>OK</status>');
