@@ -1,4 +1,4 @@
-/*! mfl-league v0.3.0 | built 2026-12-14T19:32:01.181Z */
+/*! mfl-league v0.3.0 | built 2026-12-14T20:05:16.145Z */
 // ---- src/email-template.js ----
 /*!
  * Trade email template for the MFL trade panel.
@@ -860,6 +860,8 @@ ${rows}
   .${NS}-vfoot a{color:var(--a)}
   .${NS}-chat{background:var(--bg);border:1px solid #c3cdd9;border-radius:12px;margin-bottom:10px;overflow:hidden;box-shadow:0 1px 2px rgba(15,23,42,.06)}
   .${NS}-chat-head{display:flex;align-items:center;gap:8px;font-weight:700;font-size:13px;color:#fff;background:#1e293b;padding:10px 14px}
+  .${NS}-chatwith{margin-left:auto;font-size:12px;font-weight:600;color:#cbd5e1;text-align:right}
+  .${NS}-chat-none{padding:14px;font-size:13px;color:var(--mut);background:var(--bg)}
   .${NS}-chatbody{padding:0 12px 12px}
   .${NS}-chat-tgl{all:unset;cursor:pointer;display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;color:var(--a)}
   .${NS}-chat-tgl:hover{text-decoration:underline}
@@ -1054,7 +1056,7 @@ ${rows}
   const BUBBLE = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`;
   const msgTime = (ts) => new Date(ts * 1000).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 
-  const chatHeadHTML = () => `${BUBBLE}<span>Private Trade Chat</span>`;
+  const chatHeadHTML = (other) => `${BUBBLE}<span>Private Trade Chat</span>${other ? `<small class="${NS}-chatwith">with ${esc(teamName(other))}</small>` : ''}`;
   function threadHTML(other) {
     const msgs = thread(other);
     if (!msgs.length) return `<div class="${NS}-chat-empty">No messages yet. Only your two teams see these on MFL.</div>`;
@@ -1364,7 +1366,7 @@ ${rows}
     state.selected = key;
     render(true);
     // Conversations and negotiations open in the Negotiations section.
-    const to = key.startsWith('n:') ? `.${NS}-negcard` : key.startsWith('c:') ? `.${NS}-cdetail` : null;
+    const to = key.startsWith('n:') ? `.${NS}-negcard` : key.startsWith('c:') ? `.${NS}-chatcard` : null;
     if (to) body.querySelector(to)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
 
@@ -1430,7 +1432,6 @@ ${rows}
         <button class="${NS}-vbtn ${values.open.has(t.id) ? `${NS}-on` : ''}" data-values>${CHART}<span>${values.open.has(t.id) ? 'Hide' : 'See'} trade value calculator</span><i class="${NS}-chev"></i></button>
         <div class="${NS}-vslot"></div>
       </div>
-      ${chatHTML(other)}
     </div>`;
   }
 
@@ -1470,7 +1471,6 @@ ${rows}
         </div>
         <div class="${NS}-slot"></div>
       </div>
-      ${chatHTML(other, true)}
     </div>`;
   }
 
@@ -1582,7 +1582,6 @@ ${rows}
     const card = body.querySelector(`.${NS}-negcard`);
     if (!card) return;
     const other = card.dataset.other;
-    paintChat(card.querySelector(`.${NS}-chat`));
     card.querySelector('[data-negclose]').onclick = () => {
       const slot = card.querySelector(`.${NS}-slot`);
       slot.dataset.open = 'neg';
@@ -1644,11 +1643,15 @@ ${rows}
     if (it?.trade) trades += `<div class="${NS}-divider"></div>${cardHTML(it.trade)}`;
     let negs = `<div class="${NS}-mod ${NS}-lmod"><div class="${NS}-mod-h">${BUBBLE}<span>Conversations (<span class="${NS}-sec-count" data-kind="c">${nChats}</span>)</span></div>
       <div class="${NS}-list" data-kind="c"></div></div>`;
-    if (it && !it.trade && !it.neg) negs += `<div class="${NS}-card ${NS}-detail ${NS}-cdetail">${chatHTML(it.other)}</div>`;
     negs += negModuleHTML();
     html += sectionHTML('ta', 'Trade Activity', trades);
     html += `<div class="${NS}-divider"></div>`;
     html += sectionHTML('neg', 'Negotiations', negs);
+    // One Private Trade Chat below both sections, for whatever is selected.
+    html += `<div class="${NS}-divider"></div>`;
+    html += it ? `<div class="${NS}-card ${NS}-detail ${NS}-chatcard" data-id="${esc(it.trade?.id || '')}">${chatHTML(it.other, !!it.neg)}</div>`
+      : `<div class="${NS}-mod ${NS}-chatcard"><div class="${NS}-chat-head">${chatHeadHTML()}</div>
+          <div class="${NS}-chat-none">Pick a trade or conversation above to chat with that team.</div></div>`;
     body.innerHTML = html;
     paintList();
     wireSections();
