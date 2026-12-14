@@ -332,6 +332,8 @@ async function lineupCheck() {
 
   const starters = await weekStarters(week);
   if (!Object.keys(starters).length) { log('  no starting lineups visible for this week - skipping'); return; }
+  const has = (k) => Object.values(league.owners).filter((x) => x[k]).length;
+  log(`  lineups for ${Object.keys(starters).length} of ${Object.keys(league.franchises).length} teams (${Object.values(starters).flat().length} starters); owner email on file for ${has('email')}, phone for ${has('phone')}`);
 
   let inj = {};
   try {
