@@ -442,6 +442,15 @@
   .${NS}-negf textarea{resize:vertical;min-height:64px}
   .${NS}-negbox{min-height:34px;align-items:center;padding:6px 8px;margin-bottom:8px;border:1px dashed #cbd5e1;border-radius:8px;background:#f8fafc}
   .${NS}-negf .${NS}-acts{margin-top:8px}
+  .${NS}-negcols{margin-top:10px}
+  .${NS}-negcols .${NS}-col{padding:8px;border-radius:10px}
+  .${NS}-negcols .${NS}-get{background:#f0fdf4;border:1px solid #bbf7d0}
+  .${NS}-negcols .${NS}-give{background:#fef2f2;border:1px solid #fecaca}
+  .${NS}-negcols h4{margin:0 0 6px}
+  .${NS}-negcols select{margin-bottom:6px}
+  .${NS}-negcols .${NS}-negbox{margin-bottom:0;background:#fff}
+  .${NS}-sys-get,.${NS}-sys-give{display:block;margin-top:3px}
+  .${NS}-sys-get b{color:#15803d} .${NS}-sys-give b{color:#b91c1c}
   .${NS}-item{all:unset;box-sizing:border-box;cursor:pointer;display:block;background:var(--bg);border:1px solid #c3cdd9;border-radius:12px;padding:9px 11px;box-shadow:0 1px 2px rgba(15,23,42,.06)}
   .${NS}-item:hover{border-color:#94a3b8;background:#fff}
   .${NS}-item.${NS}-sel{border-color:var(--a);box-shadow:0 0 0 1.5px var(--a),0 0 0 5px rgba(37,99,235,.15)}
@@ -586,24 +595,47 @@
   // A negotiation is a private chat about some of the other team's players. It lives in
   // MFL's League Chat like every other message, marked with plain text that still reads
   // fine on MFL's own chat page:
-  //   [Negotiation] Name (POS); Name (POS)   starts it (more names follow as [Negotiation+] ...)
-  //   [Negotiation closed]                   wraps it up
+  //   [Negotiation] Get: Name (POS); Name (POS)   starts it: the sender gets these (the other team's players)
+  //   [Negotiation+] Give: Name (POS)              the sender's own players; long lists continue the same way
+  //   [Negotiation closed]                         wraps it up
+  // Get/Give are from the sender's side. A line with no label (older format) counts as Get.
   // Both teams' panels read the same messages, so both see it open or closed. One per pair
   // of teams: starting a new one closes the old one.
   const NEG_OPEN = '[Negotiation]', NEG_MORE = '[Negotiation+]', NEG_CLOSE = '[Negotiation closed]';
   const NEG_MAX = 1000; // a negotiation message is sent as several chat messages
   const negKind = (t) => (t.startsWith(NEG_CLOSE) ? 'close' : t.startsWith(NEG_MORE) ? 'more' : t.startsWith(NEG_OPEN) ? 'open' : '');
-  const negNames = (t, k) => t.slice((k === 'more' ? NEG_MORE : NEG_OPEN).length).split(';').map((x) => x.trim()).filter(Boolean);
-  function negotiation(other) {
-    let n = null;
+  // -> { side: 'get' | 'give' | null, names }
+  function negLine(t, k) {
+    let rest = t.slice((k === 'more' ? NEG_MORE : NEG_OPEN).length).trim();
+    const m = rest.match(/^(get|give):\s*/i);
+    if (m) rest = rest.slice(m[0].length);
+    return { side: m ? m[1].toLowerCase() : null, names: rest.split(';').map((x) => x.trim()).filter(Boolean) };
+  }
+  // All negotiations in a thread, oldest first: { id, by, ts, get, give, open, closedTs }.
+  function negotiations(other) {
+    const out = [];
+    let n = null, side = 'get';
     for (const m of thread(other)) {
       const k = negKind(m.text);
-      if (k === 'open') n = { by: m.from, ts: m.ts, players: negNames(m.text, k), open: true, closedTs: 0 };
-      else if (k === 'more' && n?.open && n.by === m.from) n.players.push(...negNames(m.text, k));
-      else if (k === 'close') n = { ...(n || { players: [] }), open: false, closedTs: m.ts };
+      if (k === 'open') {
+        const l = negLine(m.text, k);
+        side = l.side || 'get';
+        n = { id: m.id, by: m.from, ts: m.ts, get: [], give: [], open: true, closedTs: 0 };
+        n[side].push(...l.names);
+        out.push(n);
+      } else if (k === 'more' && n?.open && n.by === m.from) {
+        const l = negLine(m.text, k);
+        side = l.side || side;
+        n[side].push(...l.names);
+      } else if (k === 'close') {
+        if (n?.open) { n.open = false; n.closedTs = m.ts; } else out.push((n = { get: [], give: [], open: false, closedTs: m.ts }));
+      }
     }
-    return n;
+    return out;
   }
+  const negotiation = (other) => negotiations(other).at(-1) || null;
+  // From my side: what I'd get and give.
+  const negSides = (n) => (n.by === state.me ? { get: n.get, give: n.give } : { get: n.give, give: n.get });
   const negOpen = (other) => { const n = negotiation(other); return n?.open ? n : null; };
 
   // Split text into chat-sized parts at spaces.
@@ -619,16 +651,20 @@
     if (rest) parts.push(rest);
     return parts;
   }
-  function negMarkers(names) {
+  // Marker messages for a new negotiation: each one labeled Get or Give, all under 200 characters.
+  function negMarkers(get, give) {
     const out = [];
-    let cur = NEG_OPEN, empty = true;
-    for (const nm of names) {
-      const add = `${empty ? ' ' : '; '}${nm}`;
-      if (!empty && (cur + add).length > CHAT_MAX) { out.push(cur); cur = `${NEG_MORE} ${nm}`; }
-      else cur += add;
-      empty = false;
+    for (const [label, names] of [['Get', get], ['Give', give]]) {
+      if (!names.length) continue;
+      let cur = '';
+      for (const nm of names) {
+        const head = `${out.length || cur ? NEG_MORE : NEG_OPEN} ${label}:`;
+        if (!cur) cur = `${head} ${nm}`;
+        else if (`${cur}; ${nm}`.length > CHAT_MAX) { out.push(cur); cur = `${NEG_MORE} ${label}: ${nm}`; }
+        else cur += `; ${nm}`;
+      }
+      out.push(cur);
     }
-    out.push(cur);
     return out;
   }
   // Several chat messages in order, then one email (not one per part).
@@ -650,14 +686,21 @@
     const msgs = thread(other);
     if (!msgs.length) return `<div class="${NS}-chat-empty">No messages yet. Only your two teams see these on MFL.</div>`;
     const since = readUpTo(other);
+    const negs = new Map(negotiations(other).filter((n) => n.id).map((n) => [n.id, n]));
     return msgs.slice(-40).map((m) => {
       const mine = m.from === state.me;
       const k = negKind(m.text);
+      if (k === 'more') return ''; // shown with the start notice
       if (k) {
         const who = mine ? 'You' : esc(teamName(m.from));
-        const what = k === 'close' ? `${who} closed the negotiation`
-          : k === 'open' ? `${who} started a negotiation: <b>${esc(negNames(m.text, k).join(', '))}</b>`
-          : `<b>${esc(negNames(m.text, k).join(', '))}</b>`;
+        const n = negs.get(m.id);
+        let what = `${who} closed the negotiation`;
+        if (k === 'open') {
+          const sd = n ? negSides(n) : { get: [], give: [] };
+          what = `${who} started a negotiation`
+            + (sd.get.length ? `<span class="${NS}-sys-get">You get: <b>${esc(sd.get.join(', '))}</b></span>` : '')
+            + (sd.give.length ? `<span class="${NS}-sys-give">You give: <b>${esc(sd.give.join(', '))}</b></span>` : '');
+        }
         return `<div class="${NS}-sys">${what}<small>${esc(msgTime(m.ts))}</small></div>`;
       }
       const fresh = !mine && m.ts > since;
@@ -913,7 +956,9 @@
     const sel = state.selected === it.key ? `${NS}-sel` : '';
     if (!it.trade) {
       const last = thread(it.other).filter((m) => !negKind(m.text)).at(-1);
-      const sum = it.neg ? `Players: ${it.neg.players.join(', ')}` : last ? last.text : '';
+      const sd = it.neg && negSides(it.neg);
+      const sum = it.neg ? [sd.get.length && `Get ${sd.get.join(', ')}`, sd.give.length && `Give ${sd.give.join(', ')}`].filter(Boolean).join(' · ')
+        : last ? last.text : '';
       return `<button class="${NS}-item ${sel}" data-key="${esc(it.key)}">
         <div class="${NS}-irow"><span class="${NS}-pill ${it.neg ? `${NS}-pill-neg` : `${NS}-pill-msg`}">${it.neg ? 'Negotiation' : 'Message'}</span><strong>${esc(teamName(it.other))}</strong>${badge}</div>
         <div class="${NS}-isum">${esc(sum)}</div></button>`;
@@ -1041,14 +1086,17 @@
         show under Conversations; pick one there, or start one below.</div>`;
     }
     const by = n.by === state.me ? 'You' : teamName(n.by);
-    const whose = n.by === state.me ? teamName(other) : 'your';
+    const sd = negSides(n);
+    const chips = (xs) => xs.map((x) => `<span class="${NS}-chip">${esc(x)}</span>`).join('') || `<span class="${NS}-muted ${NS}-small">Nothing yet</span>`;
     return `<div class="${NS}-negcard" data-other="${esc(other)}">
       <div class="${NS}-mod-b ${NS}-dhead">
         <div class="${NS}-negtop"><div class="${NS}-dwho">With <b>${esc(teamName(other))}</b></div>
           <button class="${NS}-x" data-negclose title="Close this negotiation" aria-label="Close this negotiation">&times;</button></div>
         <div class="${NS}-meta">Started by ${esc(by)} &middot; ${esc(ago(n.ts))}</div>
-        <div class="${NS}-neglbl">${esc(whose === 'your' ? 'Your players' : `${whose}'s players`)}</div>
-        <div class="${NS}-chips">${n.players.map((x) => `<span class="${NS}-chip">${esc(x)}</span>`).join('')}</div>
+        <div class="${NS}-cols ${NS}-negcols">
+          <div class="${NS}-col ${NS}-get"><h4>You get</h4><div class="${NS}-chips">${chips(sd.get)}</div></div>
+          <div class="${NS}-col ${NS}-give"><h4>You give</h4><div class="${NS}-chips">${chips(sd.give)}</div></div>
+        </div>
         <div class="${NS}-slot"></div>
       </div>
       ${chatHTML(other, true)}
@@ -1074,7 +1122,7 @@
   async function paintNegForm() {
     const box = body.querySelector(`.${NS}-negform`);
     if (!box) return;
-    const d = (state.negDraft = state.negDraft || { team: '', players: [], text: '' });
+    const d = (state.negDraft = state.negDraft || { team: '', get: [], give: [], text: '' });
     if (chatBlocked()) {
       box.innerHTML = `<div class="${NS}-mod-b ${NS}-muted ${NS}-small">Dev mode: negotiations would post as the commissioner.</div>`;
       return;
@@ -1085,28 +1133,41 @@
       return;
     }
     const teams = Object.keys(state.franchises).filter((id) => id !== state.me).sort((a, b) => teamName(a).localeCompare(teamName(b)));
-    let roster = [], loading = false;
-    if (d.team) {
-      if (negState.rosters) roster = await negRoster(d.team);
-      else { loading = true; negRoster(d.team).then(paintNegForm).catch((e) => toast(`Couldn't load rosters: ${e.message}`)); }
+    let theirs = [], mine = [], loading = false;
+    if (negState.rosters) {
+      mine = await negRoster(state.me);
+      if (d.team) theirs = await negRoster(d.team);
+    } else {
+      loading = true;
+      negRoster(state.me).then(paintNegForm).catch((e) => toast(`Couldn't load rosters: ${e.message}`));
     }
-    const avail = roster.filter((id) => !d.players.includes(id)).sort((a, b) => negLabel(a).localeCompare(negLabel(b)));
+    const avail = (ids, taken) => ids.filter((id) => !taken.includes(id)).sort((a, b) => negLabel(a).localeCompare(negLabel(b)));
+    const chipBox = (ids, side) => `<div class="${NS}-chips ${NS}-negbox ${NS}-negbox-${side}">${ids.length
+      ? ids.map((id) => `<span class="${NS}-chip">${esc(negLabel(id))}<button data-negrm="${esc(id)}" data-side="${side}" title="Remove" aria-label="Remove">&times;</button></span>`).join('')
+      : `<span class="${NS}-muted ${NS}-small">None added</span>`}</div>`;
+    const pick = (side, ids, taken, on, label) => `<select data-negpick="${side}" ${on && !loading ? '' : 'disabled'}>
+        <option value="">${loading ? 'Loading rosters&hellip;' : on ? label : 'Pick a team first'}</option>
+        ${avail(ids, taken).map((id) => `<option value="${esc(id)}">${esc(negLabel(id))}</option>`).join('')}</select>`;
     const parts = d.text.trim() ? splitText(d.text).length : 0;
     box.innerHTML = `<div class="${NS}-mod-b ${NS}-negf">
       <div class="${NS}-neglbl">Start a negotiation</div>
       <select data-negteam><option value="">Pick a team&hellip;</option>${teams.map((id) => `<option value="${id}" ${id === d.team ? 'selected' : ''}>${esc(teamName(id))}</option>`).join('')}</select>
-      <select data-negplayer ${d.team && !loading ? '' : 'disabled'}><option value="">${loading ? 'Loading roster&hellip;' : d.team ? 'Add one of their players&hellip;' : 'Pick a team first'}</option>
-        ${avail.map((id) => `<option value="${esc(id)}">${esc(negLabel(id))}</option>`).join('')}</select>
-      <div class="${NS}-chips ${NS}-negbox">${d.players.length ? d.players.map((id) => `<span class="${NS}-chip">${esc(negLabel(id))}<button data-negrm="${esc(id)}" title="Remove" aria-label="Remove">&times;</button></span>`).join('')
-        : `<span class="${NS}-muted ${NS}-small">No players added yet</span>`}</div>
+      <div class="${NS}-cols ${NS}-negcols">
+        <div class="${NS}-col ${NS}-get"><h4>You get</h4>${pick('get', theirs, d.get, !!d.team, 'Add their player&hellip;')}${chipBox(d.get, 'get')}</div>
+        <div class="${NS}-col ${NS}-give"><h4>You give</h4>${pick('give', mine, d.give, true, 'Add your player&hellip;')}${chipBox(d.give, 'give')}</div>
+      </div>
       <textarea data-negtext maxlength="${NEG_MAX}" rows="3" placeholder="Your message (optional)">${esc(d.text)}</textarea>
       <div class="${NS}-chat-foot"><span>Long messages go in parts</span><span data-negcount>${d.text.length}/${NEG_MAX}${parts > 1 ? ` (${parts} messages)` : ''}</span></div>
       <div class="${NS}-slot"></div>
       <div class="${NS}-acts"><button class="${NS}-btn ${NS}-pri" data-negstart>Start negotiation</button><button class="${NS}-btn" data-negcancel>Cancel</button></div>
     </div>`;
-    box.querySelector('[data-negteam]').onchange = (e) => { d.team = e.target.value; d.players = []; paintNegForm(); };
-    box.querySelector('[data-negplayer]').onchange = (e) => { if (e.target.value) { d.players.push(e.target.value); paintNegForm(); } };
-    box.querySelectorAll('[data-negrm]').forEach((b) => (b.onclick = () => { d.players = d.players.filter((x) => x !== b.dataset.negrm); paintNegForm(); }));
+    box.querySelector('[data-negteam]').onchange = (e) => { d.team = e.target.value; d.get = []; paintNegForm(); };
+    box.querySelectorAll('[data-negpick]').forEach((sel) => (sel.onchange = () => {
+      if (sel.value) { d[sel.dataset.negpick].push(sel.value); paintNegForm(); }
+    }));
+    box.querySelectorAll('[data-negrm]').forEach((b) => (b.onclick = () => {
+      d[b.dataset.side] = d[b.dataset.side].filter((x) => x !== b.dataset.negrm); paintNegForm();
+    }));
     const ta = box.querySelector('[data-negtext]');
     ta.oninput = () => {
       d.text = ta.value;
@@ -1119,7 +1180,7 @@
 
   async function startNegotiation(box, replace = false) {
     const d = state.negDraft;
-    if (!d.team || !d.players.length) return toast('Pick a team and at least one of their players');
+    if (!d.team || !(d.get.length + d.give.length)) return toast('Pick a team and at least one player');
     const slot = box.querySelector(`.${NS}-slot`);
     if (negOpen(d.team) && !replace) {
       slot.dataset.open = 'neg';
@@ -1130,7 +1191,7 @@
       return;
     }
     const other = d.team;
-    const parts = [...(replace ? [NEG_CLOSE] : []), ...negMarkers(d.players.map(negLabel)), ...splitText(d.text.replace(/\s+/g, ' ').slice(0, NEG_MAX))];
+    const parts = [...(replace ? [NEG_CLOSE] : []), ...negMarkers(d.get.map(negLabel), d.give.map(negLabel)), ...splitText(d.text.replace(/\s+/g, ' ').slice(0, NEG_MAX))];
     box.querySelectorAll('button, select, textarea').forEach((x) => (x.disabled = true));
     slot.dataset.open = 'neg';
     slot.innerHTML = `<div class="${NS}-confirm ${NS}-muted">Sending ${parts.length} message${parts.length > 1 ? 's' : ''}&hellip;</div>`;
