@@ -6,7 +6,7 @@
 //   node job/daily.js            uses job/config.json; sends only if "live": true
 //   DRY_RUN=1 node job/daily.js  never sends; writes previews to job/out/
 //
-// Login (GitHub secrets / environment): MFL_APIKEY, or MFL_USERNAME + MFL_PASSWORD.
+// Login (GitHub secrets / environment): MFL_USERNAME + MFL_PASSWORD (a commissioner).
 // The account must be a commissioner of the league so it can see every team's trades.
 'use strict';
 
@@ -58,10 +58,11 @@ let YEAR = null;
 const HOST = CONFIG.host.replace(/\/$/, '');
 const LEAGUE = String(CONFIG.league);
 
+// MFL's API key can't send email (imports) or do commissioner reads, so this job needs a
+// real login. MFL_APIKEY is only a fallback for offline testing.
 async function login(year) {
-  if (process.env.MFL_APIKEY) return { apikey: process.env.MFL_APIKEY };
   const user = process.env.MFL_USERNAME, pass = process.env.MFL_PASSWORD;
-  if (!user || !pass) return null;
+  if (!user || !pass) return process.env.MFL_APIKEY ? { apikey: process.env.MFL_APIKEY } : null;
   const body = new URLSearchParams({ USERNAME: user, PASSWORD: pass, XML: '1' });
   const r = await fetch(`https://api.myfantasyleague.com/${year}/login`, { method: 'POST', body });
   const txt = await r.text();
@@ -381,7 +382,7 @@ async function main() {
   const thisYear = +TODAY.slice(0, 4);
   auth = await login(thisYear);
   if (!auth) {
-    log('No MFL login set (MFL_APIKEY, or MFL_USERNAME and MFL_PASSWORD). Nothing to do.');
+    log('No MFL login set (MFL_USERNAME and MFL_PASSWORD). Nothing to do.');
     return;
   }
   // "auto": this year's league if it exists yet, else last year's (before the league renews).

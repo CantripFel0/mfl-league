@@ -91,9 +91,10 @@ Settings are in `job/config.json`:
 | `nudgeDays`, `expiringHours`, `calendarAlertDays`, `calendarMatch` | When to remind |
 
 Login, saved as repository secrets (Settings > Secrets and variables > Actions), for an
-account that is commissioner of the league: `MFL_APIKEY`, or `MFL_USERNAME` + `MFL_PASSWORD`.
+account that is commissioner of the league: `MFL_USERNAME` + `MFL_PASSWORD` (MFL API keys
+can't send email or read commissioner data, so they don't work here).
 
 Run it by hand from the Actions tab (Daily league alerts > Run workflow). "Only show what
 would be sent" is on by default. `job/state.json` records what was sent, so nothing repeats.
 
-Locally: `DRY_RUN=1 MFL_APIKEY=... node job/daily.js` writes email previews to `job/out/`.
+Locally: `DRY_RUN=1 MFL_USERNAME=... MFL_PASSWORD=... node job/daily.js` writes email previews to `job/out/`.
