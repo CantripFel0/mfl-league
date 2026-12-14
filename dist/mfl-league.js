@@ -1,4 +1,4 @@
-/*! mfl-league v0.3.0 | built 2026-12-14T20:42:58.332Z */
+/*! mfl-league v0.3.0 | built 2026-12-14T22:09:06.471Z */
 // ---- src/email-template.js ----
 /*!
  * Trade email template for the MFL trade panel.
@@ -870,9 +870,10 @@ ${rows}
   .${NS}-offers{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px;font-size:12px;color:var(--mut)}
   .${NS}-otab{all:unset;cursor:pointer;padding:3px 9px;border-radius:999px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-weight:600}
   .${NS}-otab.${NS}-on{background:#1e293b;border-color:#1e293b;color:#fff}
-  .${NS}-chat-head{flex-wrap:wrap}
+  .${NS}-chat-head{flex-direction:column;align-items:flex-start}
+  .${NS}-chtitle{display:flex;align-items:center;gap:8px}
   .${NS}-chat-head .${NS}-pill{font-size:9.5px}
-  .${NS}-chatpick{margin-left:auto;max-width:52%;font:inherit;font-size:12px;font-weight:600;padding:4px 6px;border-radius:7px;border:1px solid #475569;background:#fff;color:#0f172a;cursor:pointer}
+  .${NS}-chatpick{margin:0;max-width:100%;min-width:60%;font:inherit;font-size:12px;font-weight:600;padding:4px 6px;border-radius:7px;border:1px solid #475569;background:#fff;color:#0f172a;cursor:pointer}
   .${NS}-chatnew{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 12px;background:#fffbeb;border-bottom:1px solid #fde68a;font-size:12px;font-weight:700;color:#92400e}
   .${NS}-chatnew[hidden]{display:none}
   .${NS}-newbtn{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:6px;padding:3px 4px 3px 10px;border-radius:999px;background:#fff;border:1px solid #f59e0b;color:#78350f;font-weight:700}
@@ -1089,9 +1090,10 @@ ${rows}
   const otherTeams = () => Object.keys(state.franchises).filter((id) => id !== state.me)
     .sort((a, b) => teamName(a).localeCompare(teamName(b)));
   const pickLabel = (id) => { const u = unreadFrom(id).length; return `${u ? '\u25CF ' : ''}${teamName(id)}${u ? ` (${u} new)` : ''}`; };
-  const chatHeadHTML = (other, it) => `${BUBBLE}<span>Private Trade Chat</span>${tagHTML(it)}
+  // Stacked and left-aligned: title, team picker, then the thread's tag.
+  const chatHeadHTML = (other, it) => `<div class="${NS}-chtitle">${BUBBLE}<span>Private Trade Chat</span></div>
     <select class="${NS}-chatpick" aria-label="Chat with"><option value="">${other ? 'Chat with&hellip;' : 'Pick a team&hellip;'}</option>
-      ${otherTeams().map((id) => `<option value="${esc(id)}" ${id === other ? 'selected' : ''}>${esc(pickLabel(id))}</option>`).join('')}</select>`;
+      ${otherTeams().map((id) => `<option value="${esc(id)}" ${id === other ? 'selected' : ''}>${esc(pickLabel(id))}</option>`).join('')}</select>${tagHTML(it)}`;
   function threadHTML(other) {
     const msgs = thread(other);
     if (!msgs.length) return `<div class="${NS}-chat-empty">No messages yet. Only your two teams see these on MFL.</div>`;
@@ -1171,7 +1173,7 @@ ${rows}
     if (atBottom || !th.dataset.painted) th.scrollTop = th.scrollHeight;
     th.dataset.painted = '1';
     // Highlight what was new on this paint, then count it as read.
-    if (state.open && unreadFrom(other).length) { markRead(other); renderFab(); paintList(); }
+    if (state.open && unreadFrom(other).length) { markRead(other); renderFab(); paintList(); paintChatNav(); }
   }
 
   const wireChat = (div, trade) => paintChat(div, trade);
