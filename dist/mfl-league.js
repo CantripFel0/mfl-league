@@ -1,4 +1,4 @@
-/*! mfl-league v0.3.0 | built 2026-12-14T20:16:03.493Z */
+/*! mfl-league v0.3.0 | built 2026-12-14T20:20:25.459Z */
 // ---- src/email-template.js ----
 /*!
  * Trade email template for the MFL trade panel.
@@ -618,6 +618,11 @@ ${rows}
   const LS_CHAT = `${NS}:chat:${LEAGUE}`;
   const LS_CHATREAD = `${NS}:chatread:${LEAGUE}`;
   const LS_CHATMAIL = `${NS}:chatmail:${LEAGUE}`;
+  // Message conversations the owner cleared from the list: team -> time cleared.
+  // Only this browser forgets them, and only until someone writes again.
+  const LS_CHATHIDE = `${NS}:chathide:${LEAGUE}`;
+  const chatHidden = loadJSON(LS_CHATHIDE, {});
+  const hiddenAt = (id) => chatHidden[`${state.me}:${id}`] || 0;
   const CHAT_MAX = 200;           // MFL's limit per message
   const CHAT_EMAIL_GAP = 15 * 60; // at most one chat email per conversation per 15 minutes
   const chat = {
@@ -831,6 +836,8 @@ ${rows}
   .${NS}-irow strong{flex:1;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .${NS}-pill{font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;padding:2px 7px;border-radius:999px;white-space:nowrap}
   .${NS}-pill-in{background:#dbeafe;color:#1d4ed8} .${NS}-pill-out{background:#1e3a8a;color:#fff} .${NS}-pill-msg{background:#ede9fe;color:#6d28d9}
+  .${NS}-ihide{margin-left:auto;width:22px;height:22px;border-radius:6px;display:grid;place-items:center;font-size:16px;line-height:1;color:#64748b}
+  .${NS}-ihide:hover{background:#fef2f2;color:var(--bad)}
   .${NS}-isum{font-size:12px;color:var(--mut);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .${NS}-isum b{color:var(--fg);font-weight:600}
   .${NS}-imeta{font-size:11px;color:var(--mut);white-space:nowrap}
@@ -1180,8 +1187,9 @@ ${rows}
       if (state.selected === `c:${id}` || state.selected === `n:${id}`) return true;
       const n = negotiation(id);
       if (n?.open) return true;
-      // A closed negotiation wraps the conversation up until someone writes again.
-      const after = n ? n.closedTs : 0;
+      // A closed negotiation, or clearing a Message entry, wraps the conversation up
+      // until someone writes again.
+      const after = Math.max(n ? n.closedTs : 0, hiddenAt(id));
       return thread(id).some((m) => m.ts > after && !negKind(m.text) && m.ts > week) || unreadFrom(id).some((m) => m.ts > after);
     });
   }
@@ -1360,7 +1368,8 @@ ${rows}
       const sum = it.neg ? [sd.get.length && `Interested in ${sd.get.join(', ')}`, sd.give.length && `Available ${sd.give.join(', ')}`].filter(Boolean).join(' · ')
         : last ? last.text : '';
       return `<button class="${NS}-item ${sel}" data-key="${esc(it.key)}">
-        <div class="${NS}-irow"><span class="${NS}-pill ${it.neg ? `${NS}-pill-neg` : `${NS}-pill-msg`}">${it.neg ? 'Negotiation' : 'Message'}</span><strong>${esc(teamName(it.other))}</strong>${badge}</div>
+        <div class="${NS}-irow"><span class="${NS}-pill ${it.neg ? `${NS}-pill-neg` : `${NS}-pill-msg`}">${it.neg ? 'Negotiation' : 'Message'}</span><strong>${esc(teamName(it.other))}</strong>${badge}${it.neg ? ''
+          : `<span class="${NS}-ihide" role="button" tabindex="0" data-hide="${esc(it.other)}" title="Clear from the list (comes back if someone writes)" aria-label="Clear from the list">&times;</span>`}</div>
         <div class="${NS}-isum">${esc(sum)}</div></button>`;
     }
     const t = it.trade, inc = t.to === state.me;
@@ -1382,7 +1391,16 @@ ${rows}
       const mine = items.filter((it) => (el.dataset.kind === 't') === !!it.trade);
       el.innerHTML = mine.map(itemHTML).join('') || `<div class="${NS}-list-empty">${el.dataset.kind === 't'
         ? `No pending trades. <a href="/${YEAR}/options?L=${LEAGUE}&O=05">Propose a trade on MFL</a>` : 'No conversations yet.'}</div>`;
-      el.querySelectorAll(`.${NS}-item`).forEach((b) => (b.onclick = () => select(b.dataset.key)));
+      el.querySelectorAll(`.${NS}-item`).forEach((b) => (b.onclick = (e) => {
+        const h = e.target.closest('[data-hide]');
+        if (!h) return select(b.dataset.key);
+        e.stopPropagation();
+        // Hide up to the newest message (MFL's clock, not this computer's).
+        chatHidden[`${state.me}:${h.dataset.hide}`] = Math.max(0, ...thread(h.dataset.hide).map((m) => m.ts));
+        saveJSON(LS_CHATHIDE, chatHidden);
+        if (state.selected === `c:${h.dataset.hide}`) state.selected = null;
+        render(true);
+      }));
       const head = body.querySelector(`.${NS}-sec-count[data-kind="${el.dataset.kind}"]`);
       if (head) head.textContent = mine.length;
     }

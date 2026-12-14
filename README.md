@@ -25,6 +25,9 @@ MFL behaviour we've verified.
 - The panel has two collapsible sections: **Trade Activity** (active trades and the selected trade) and
   **Negotiations** (Conversations, then the Negotiations module). One Private Trade Chat sits below both
   and follows whatever trade or conversation is selected.
+- Each team has one entry: an open trade (Trade Activity), else an open negotiation, else a
+  Message (any non-negotiation chat in the last 7 days, or unread). The X on a Message entry
+  clears it in this browser until someone writes again.
 - **Negotiations > Start a trade chat:** pick a team, add their players (Interested in) and yours (Available assets), write a message
   (up to 1,000 characters, sent as several 200-character chat messages). It's kept in the
   same private League Chat, marked `[Negotiation] Get: Name (POS); ...`, `[Negotiation+] Give: ...` and `[Negotiation closed]`,
