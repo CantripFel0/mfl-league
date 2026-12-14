@@ -391,6 +391,7 @@
   .${NS}-dhead .${NS}-meta b{color:var(--fg);font-weight:600}
   .${NS}-mdot{display:inline-block;width:3px;height:3px;border-radius:2px;background:#94a3b8;vertical-align:middle;margin:0 5px}
   .${NS}-mod .${NS}-acts{margin-top:0}
+  .${NS}-mod .${NS}-dacts{margin-top:12px}
   .${NS}-vmod{padding:0;overflow:hidden}
   .${NS}-acts{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
   .${NS}-btn{all:unset;cursor:pointer;padding:8px 14px;border-radius:9px;font-weight:600;font-size:13px;border:1px solid var(--line);background:var(--bg)}
@@ -698,8 +699,8 @@
         if (k === 'open') {
           const sd = n ? negSides(n) : { get: [], give: [] };
           what = `${who} started a negotiation`
-            + (sd.get.length ? `<span class="${NS}-sys-get">You get: <b>${esc(sd.get.join(', '))}</b></span>` : '')
-            + (sd.give.length ? `<span class="${NS}-sys-give">You give: <b>${esc(sd.give.join(', '))}</b></span>` : '');
+            + (sd.get.length ? `<span class="${NS}-sys-get">Interested in: <b>${esc(sd.get.join(', '))}</b></span>` : '')
+            + (sd.give.length ? `<span class="${NS}-sys-give">Available assets: <b>${esc(sd.give.join(', '))}</b></span>` : '');
         }
         return `<div class="${NS}-sys">${what}<small>${esc(msgTime(m.ts))}</small></div>`;
       }
@@ -957,7 +958,7 @@
     if (!it.trade) {
       const last = thread(it.other).filter((m) => !negKind(m.text)).at(-1);
       const sd = it.neg && negSides(it.neg);
-      const sum = it.neg ? [sd.get.length && `Get ${sd.get.join(', ')}`, sd.give.length && `Give ${sd.give.join(', ')}`].filter(Boolean).join(' · ')
+      const sum = it.neg ? [sd.get.length && `Interested in ${sd.get.join(', ')}`, sd.give.length && `Available ${sd.give.join(', ')}`].filter(Boolean).join(' · ')
         : last ? last.text : '';
       return `<button class="${NS}-item ${sel}" data-key="${esc(it.key)}">
         <div class="${NS}-irow"><span class="${NS}-pill ${it.neg ? `${NS}-pill-neg` : `${NS}-pill-msg`}">${it.neg ? 'Negotiation' : 'Message'}</span><strong>${esc(teamName(it.other))}</strong>${badge}</div>
@@ -1038,6 +1039,8 @@
           <div class="${NS}-dwho">${inc ? 'Offer from' : 'Offer to'} <b>${esc(teamName(other))}</b></div>
           <div class="${NS}-meta">Sent ${esc(ago(t.timestamp))}${left ? ` <span class="${NS}-mdot"></span> ${esc(left)}` : ''}</div>
           <div class="${NS}-meta">Time since last activity: <b class="${NS}-lastact" data-tid="${esc(t.id)}">${esc(sinceText(lastActivity(t)))}</b></div>
+          <div class="${NS}-acts ${NS}-dacts">${acts}</div>
+          <div class="${NS}-slot"></div>
         </div>
       </div>
       <div class="${NS}-mod">
@@ -1053,13 +1056,6 @@
       <div class="${NS}-mod ${NS}-vmod">
         <button class="${NS}-vbtn ${values.open.has(t.id) ? `${NS}-on` : ''}" data-values>${CHART}<span>${values.open.has(t.id) ? 'Hide' : 'See'} trade value calculator</span><i class="${NS}-chev"></i></button>
         <div class="${NS}-vslot"></div>
-      </div>
-      <div class="${NS}-mod">
-        <div class="${NS}-mod-h">${inc ? 'Your Move' : 'Your Offer'}</div>
-        <div class="${NS}-mod-b">
-          <div class="${NS}-acts">${acts}</div>
-          <div class="${NS}-slot"></div>
-        </div>
       </div>
       ${chatHTML(other)}
     </div>`;
@@ -1094,8 +1090,8 @@
           <button class="${NS}-x" data-negclose title="Close this negotiation" aria-label="Close this negotiation">&times;</button></div>
         <div class="${NS}-meta">Started by ${esc(by)} &middot; ${esc(ago(n.ts))}</div>
         <div class="${NS}-cols ${NS}-negcols">
-          <div class="${NS}-col ${NS}-get"><h4>You get</h4><div class="${NS}-chips">${chips(sd.get)}</div></div>
-          <div class="${NS}-col ${NS}-give"><h4>You give</h4><div class="${NS}-chips">${chips(sd.give)}</div></div>
+          <div class="${NS}-col ${NS}-get"><h4>Interested in</h4><div class="${NS}-chips">${chips(sd.get)}</div></div>
+          <div class="${NS}-col ${NS}-give"><h4>Available assets</h4><div class="${NS}-chips">${chips(sd.give)}</div></div>
         </div>
         <div class="${NS}-slot"></div>
       </div>
@@ -1153,8 +1149,8 @@
       <div class="${NS}-neglbl">Start a negotiation</div>
       <select data-negteam><option value="">Pick a team&hellip;</option>${teams.map((id) => `<option value="${id}" ${id === d.team ? 'selected' : ''}>${esc(teamName(id))}</option>`).join('')}</select>
       <div class="${NS}-cols ${NS}-negcols">
-        <div class="${NS}-col ${NS}-get"><h4>You get</h4>${pick('get', theirs, d.get, !!d.team, 'Add their player&hellip;')}${chipBox(d.get, 'get')}</div>
-        <div class="${NS}-col ${NS}-give"><h4>You give</h4>${pick('give', mine, d.give, true, 'Add your player&hellip;')}${chipBox(d.give, 'give')}</div>
+        <div class="${NS}-col ${NS}-get"><h4>Interested in</h4>${pick('get', theirs, d.get, !!d.team, 'Add their player&hellip;')}${chipBox(d.get, 'get')}</div>
+        <div class="${NS}-col ${NS}-give"><h4>Available assets</h4>${pick('give', mine, d.give, true, 'Add your player&hellip;')}${chipBox(d.give, 'give')}</div>
       </div>
       <textarea data-negtext maxlength="${NEG_MAX}" rows="3" placeholder="Your message (optional)">${esc(d.text)}</textarea>
       <div class="${NS}-chat-foot"><span>Long messages go in parts</span><span data-negcount>${d.text.length}/${NEG_MAX}${parts > 1 ? ` (${parts} messages)` : ''}</span></div>
@@ -1274,9 +1270,7 @@
     if (it && !it.neg) {
       html += `<div class="${NS}-divider"></div>`;
       html += it.trade ? cardHTML(it.trade)
-        : `<div class="${NS}-card ${NS}-detail"><div class="${NS}-mod"><div class="${NS}-mod-h">Conversation</div>
-            <div class="${NS}-mod-b ${NS}-dhead"><div class="${NS}-dwho">With <b>${esc(teamName(it.other))}</b></div>
-            <div class="${NS}-meta">No open trade between your teams</div></div></div>${chatHTML(it.other)}</div>`;
+        : `<div class="${NS}-card ${NS}-detail">${chatHTML(it.other)}</div>`;
     }
     html += experimentalHTML();
     body.innerHTML = html;
