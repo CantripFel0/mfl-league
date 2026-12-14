@@ -77,9 +77,12 @@ function withAuth(params) {
 }
 const headers = () => (auth.cookie ? { Cookie: auth.cookie } : {});
 
+// NFL-wide data (schedule, injuries) isn't league data: it must go to api.myfantasyleague.com.
+const NFL_TYPES = new Set(['nflSchedule', 'injuries', 'nflByeWeeks']);
 async function exportJSON(type, params = {}, year = YEAR) {
-  const qs = new URLSearchParams(withAuth({ TYPE: type, L: LEAGUE, JSON: '1', ...params }));
-  const r = await fetch(`${HOST}/${year}/export?${qs}`, { headers: headers() });
+  const nfl = NFL_TYPES.has(type);
+  const qs = new URLSearchParams(nfl ? { TYPE: type, JSON: '1', ...params } : withAuth({ TYPE: type, L: LEAGUE, JSON: '1', ...params }));
+  const r = await fetch(`${nfl ? 'https://api.myfantasyleague.com' : HOST}/${year}/export?${qs}`, { headers: nfl ? {} : headers() });
   const j = await r.json().catch(() => ({ error: { $t: `HTTP ${r.status}` } }));
   if (j.error) throw new Error(`${type}: ${j.error.$t || JSON.stringify(j.error)}`);
   await sleep(250); // be gentle with MFL
