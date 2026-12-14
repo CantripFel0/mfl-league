@@ -592,7 +592,7 @@
   }
   function hideBanner() { banner?.remove(); banner = null; }
 
-  // ---------- negotiations (experimental) ----------
+  // ---------- negotiations ----------
   // A negotiation is a private chat about some of the other team's players. It lives in
   // MFL's League Chat like every other message, marked with plain text that still reads
   // fine on MFL's own chat page:
@@ -981,7 +981,7 @@
     for (const el of body.querySelectorAll(`.${NS}-list`)) {
       const mine = items.filter((it) => (el.dataset.kind === 't') === !!it.trade);
       el.innerHTML = mine.map(itemHTML).join('') || `<div class="${NS}-list-empty">${el.dataset.kind === 't'
-        ? `No pending trades. <a href="/${YEAR}/options?L=${LEAGUE}&O=05">Propose a trade on MFL</a>` : ''}</div>`;
+        ? `No pending trades. <a href="/${YEAR}/options?L=${LEAGUE}&O=05">Propose a trade on MFL</a>` : 'No conversations yet.'}</div>`;
       el.querySelectorAll(`.${NS}-item`).forEach((b) => (b.onclick = () => select(b.dataset.key)));
       const head = body.querySelector(`.${NS}-sec-count[data-kind="${el.dataset.kind}"]`);
       if (head) head.textContent = mine.length;
@@ -991,8 +991,9 @@
     if (state.selected === key) return;
     state.selected = key;
     render(true);
-    // Negotiations open in the Experimental section below.
-    if (key.startsWith('n:')) body.querySelector(`.${NS}-negcard`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    // Conversations and negotiations open in the Negotiations section.
+    const to = key.startsWith('n:') ? `.${NS}-negcard` : key.startsWith('c:') ? `.${NS}-cdetail` : null;
+    if (to) body.querySelector(to)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
 
   function renderActAs() {
@@ -1061,25 +1062,27 @@
     </div>`;
   }
 
-  // ---------- Experimental (collapsible, closed by default) ----------
-  function experimentalHTML() {
-    const open = !!state.expOpen;
-    return `<div class="${NS}-divider"></div>
-      <div class="${NS}-exp">
-        <button class="${NS}-exp-tgl ${open ? `${NS}-on` : ''}" data-exp><span>Experimental</span><i class="${NS}-chev"></i></button>
-        <div class="${NS}-exp-body" ${open ? '' : 'hidden'}>
-          <div class="${NS}-mod ${NS}-negmod"><div class="${NS}-mod-h"><span>Negotiations</span></div>
-            ${negSectionHTML()}
-            <div class="${NS}-negform"></div></div>
-        </div>
+  // ---------- collapsible sections: Trade Activity (open) and Negotiations (closed) ----------
+  const SECTIONS = { ta: 'taOpen', neg: 'expOpen' };
+  const secOpen = (key) => (key === 'ta' ? state.taOpen !== false : !!state.expOpen);
+  function sectionHTML(key, title, inner) {
+    const open = secOpen(key);
+    return `<div class="${NS}-exp">
+        <button class="${NS}-exp-tgl ${open ? `${NS}-on` : ''}" data-sec="${key}"><span>${title}</span><i class="${NS}-chev"></i></button>
+        <div class="${NS}-exp-body" ${open ? '' : 'hidden'}>${inner}</div>
       </div>`;
+  }
+  function negModuleHTML() {
+    return `<div class="${NS}-mod ${NS}-negmod"><div class="${NS}-mod-h"><span>Negotiations</span></div>
+        ${negSectionHTML()}
+        <div class="${NS}-negform"></div></div>`;
   }
   function negSectionHTML() {
     const other = state.selected?.startsWith('n:') ? state.selected.slice(2) : null;
     const n = other && negOpen(other);
     if (!n) {
       return `<div class="${NS}-mod-b ${NS}-muted ${NS}-small">Talk through a deal before anyone sends an offer. Open negotiations
-        show under Conversations; pick one there, or start one below.</div>`;
+        show under Conversations above; pick one there, or start one below.</div>`;
     }
     const by = n.by === state.me ? 'You' : teamName(n.by);
     const sd = negSides(n);
@@ -1124,7 +1127,7 @@
       return;
     }
     if (!d.formOpen) {
-      box.innerHTML = `<div class="${NS}-mod-b ${NS}-negnew"><button class="${NS}-btn" data-negnew>+ Start a negotiation</button></div>`;
+      box.innerHTML = `<div class="${NS}-mod-b ${NS}-negnew"><button class="${NS}-btn" data-negnew>+ Start a trade chat</button></div>`;
       box.querySelector('[data-negnew]').onclick = () => { d.formOpen = true; paintNegForm(); };
       return;
     }
@@ -1146,7 +1149,7 @@
         ${avail(ids, taken).map((id) => `<option value="${esc(id)}">${esc(negLabel(id))}</option>`).join('')}</select>`;
     const parts = d.text.trim() ? splitText(d.text).length : 0;
     box.innerHTML = `<div class="${NS}-mod-b ${NS}-negf">
-      <div class="${NS}-neglbl">Start a negotiation</div>
+      <div class="${NS}-neglbl">Start Negotiation</div>
       <select data-negteam><option value="">Pick a team&hellip;</option>${teams.map((id) => `<option value="${id}" ${id === d.team ? 'selected' : ''}>${esc(teamName(id))}</option>`).join('')}</select>
       <div class="${NS}-cols ${NS}-negcols">
         <div class="${NS}-col ${NS}-get"><h4>Interested in</h4>${pick('get', theirs, d.get, !!d.team, 'Add their player&hellip;')}${chipBox(d.get, 'get')}</div>
@@ -1225,16 +1228,15 @@
     };
   }
 
-  function wireExperimental() {
+  function wireSections() {
     wireNegCard();
     paintNegForm();
-    const b = body.querySelector('[data-exp]');
-    if (!b) return;
-    b.onclick = () => {
-      state.expOpen = !state.expOpen;
-      b.classList.toggle(`${NS}-on`, state.expOpen);
-      b.nextElementSibling.hidden = !state.expOpen;
-    };
+    body.querySelectorAll('[data-sec]').forEach((b) => (b.onclick = () => {
+      const open = !secOpen(b.dataset.sec);
+      state[SECTIONS[b.dataset.sec]] = open;
+      b.classList.toggle(`${NS}-on`, open);
+      b.nextElementSibling.hidden = !open;
+    }));
   }
 
   // force=false (background check): leave the list alone while a confirm,
@@ -1253,29 +1255,31 @@
       // Same team, but a negotiation started or ended: keep it selected.
       const same = state.selected && !state.selected.startsWith('t:') && items.find((it) => !it.trade && it.other === state.selected.slice(2));
       const firstNew = items.find((it) => it.trade && it.trade.to === state.me && !state.seen.has(it.trade.id));
-      state.selected = (same || firstNew || items.find((it) => !it.neg))?.key || null;
+      // Only trades are picked on their own; conversations wait for a click.
+      state.selected = (same || firstNew || items.find((it) => it.trade))?.key || null;
     }
-    if (state.selected?.startsWith('n:')) state.expOpen = true;
+    if (state.selected && !state.selected.startsWith('t:')) state.expOpen = true;
+    if (state.selected?.startsWith('t:')) state.taOpen = true;
     const sig = JSON.stringify([state.me, state.error, state.trades, items.map((it) => it.key), state.selected]);
     if (!force && sig === lastSig) return updateChats();
     lastSig = sig;
     renderActAs();
     let html = state.error ? `<div class="${NS}-err">${esc(state.error)}</div>` : '';
     const nTrades = items.filter((x) => x.trade).length, nChats = items.length - nTrades;
-    html += `<div class="${NS}-mod ${NS}-lmod"><div class="${NS}-mod-h"><span>Active Trades (<span class="${NS}-sec-count" data-kind="t">${nTrades}</span>)</span></div>
-      <div class="${NS}-list" data-kind="t"></div></div>`;
-    if (nChats) html += `<div class="${NS}-mod ${NS}-lmod"><div class="${NS}-mod-h">${BUBBLE}<span>Conversations (<span class="${NS}-sec-count" data-kind="c">${nChats}</span>)</span></div>
-      <div class="${NS}-list" data-kind="c"></div></div>`;
     const it = items.find((x) => x.key === state.selected);
-    if (it && !it.neg) {
-      html += `<div class="${NS}-divider"></div>`;
-      html += it.trade ? cardHTML(it.trade)
-        : `<div class="${NS}-card ${NS}-detail">${chatHTML(it.other)}</div>`;
-    }
-    html += experimentalHTML();
+    let trades = `<div class="${NS}-mod ${NS}-lmod"><div class="${NS}-mod-h"><span>Active Trades (<span class="${NS}-sec-count" data-kind="t">${nTrades}</span>)</span></div>
+      <div class="${NS}-list" data-kind="t"></div></div>`;
+    if (it?.trade) trades += `<div class="${NS}-divider"></div>${cardHTML(it.trade)}`;
+    let negs = `<div class="${NS}-mod ${NS}-lmod"><div class="${NS}-mod-h">${BUBBLE}<span>Conversations (<span class="${NS}-sec-count" data-kind="c">${nChats}</span>)</span></div>
+      <div class="${NS}-list" data-kind="c"></div></div>`;
+    if (it && !it.trade && !it.neg) negs += `<div class="${NS}-card ${NS}-detail ${NS}-cdetail">${chatHTML(it.other)}</div>`;
+    negs += negModuleHTML();
+    html += sectionHTML('ta', 'Trade Activity', trades);
+    html += `<div class="${NS}-divider"></div>`;
+    html += sectionHTML('neg', 'Negotiations', negs);
     body.innerHTML = html;
     paintList();
-    wireExperimental();
+    wireSections();
     body.querySelectorAll(`.${NS}-card`).forEach((card) => {
       const t = state.trades.find((x) => x.id === card.dataset.id);
       card.querySelectorAll('[data-act]').forEach((b) => (b.onclick = () => openAction(card, t, b.dataset.act)));

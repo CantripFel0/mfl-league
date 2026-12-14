@@ -22,7 +22,9 @@ MFL behaviour we've verified.
 - Chat with the other team on each trade card, using MFL's private League Chat messages.
   New messages raise the badge and a banner; the other team gets at most one email per
   conversation every 15 minutes. `#mflx-chat=<franchise>` links open that conversation.
-- **Experimental > Negotiations:** pick a team, add their players (you get) and yours (you give), write a message
+- The panel has two collapsible sections: **Trade Activity** (active trades and the selected trade) and
+  **Negotiations** (Conversations, then the Negotiations module).
+- **Negotiations > Start a trade chat:** pick a team, add their players (Interested in) and yours (Available assets), write a message
   (up to 1,000 characters, sent as several 200-character chat messages). It's kept in the
   same private League Chat, marked `[Negotiation] Get: Name (POS); ...`, `[Negotiation+] Give: ...` and `[Negotiation closed]`,
   so both teams' panels see it. One open negotiation per pair of teams; the X closes it.
