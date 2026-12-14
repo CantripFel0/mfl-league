@@ -1,4 +1,4 @@
-/*! mfl-league v0.3.0 | built 2026-12-14T20:05:16.145Z */
+/*! mfl-league v0.3.0 | built 2026-12-14T20:16:03.493Z */
 // ---- src/email-template.js ----
 /*!
  * Trade email template for the MFL trade panel.
@@ -860,6 +860,9 @@ ${rows}
   .${NS}-vfoot a{color:var(--a)}
   .${NS}-chat{background:var(--bg);border:1px solid #c3cdd9;border-radius:12px;margin-bottom:10px;overflow:hidden;box-shadow:0 1px 2px rgba(15,23,42,.06)}
   .${NS}-chat-head{display:flex;align-items:center;gap:8px;font-weight:700;font-size:13px;color:#fff;background:#1e293b;padding:10px 14px}
+  .${NS}-offers{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px;font-size:12px;color:var(--mut)}
+  .${NS}-otab{all:unset;cursor:pointer;padding:3px 9px;border-radius:999px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-weight:600}
+  .${NS}-otab.${NS}-on{background:#1e293b;border-color:#1e293b;color:#fff}
   .${NS}-chatwith{margin-left:auto;font-size:12px;font-weight:600;color:#cbd5e1;text-align:right}
   .${NS}-chat-none{padding:14px;font-size:13px;color:var(--mut);background:var(--bg)}
   .${NS}-chatbody{padding:0 12px 12px}
@@ -1318,11 +1321,33 @@ ${rows}
 
   // ---------- Active Trades list (top) ----------
   const otherOf = (t) => (t.to === state.me ? t.from : t.to);
+  // One entry per team. An open trade wins (Trade Activity); otherwise an open
+  // negotiation, otherwise plain messages (both under Conversations). Several trades
+  // with one team share one entry: the selected one, else a new offer, else the newest.
   function listItems() {
+    const byTeam = new Map();
+    for (const t of state.trades) {
+      const o = otherOf(t);
+      if (!byTeam.has(o)) byTeam.set(o, []);
+      byTeam.get(o).push(t);
+    }
+    const tradeItems = [...byTeam].map(([other, ts]) => {
+      ts.sort((a, b) => b.timestamp - a.timestamp);
+      const t = ts.find((x) => state.selected === `t:${x.id}`)
+        || ts.find((x) => x.to === state.me && !state.seen.has(x.id)) || ts[0];
+      return { key: `t:${t.id}`, trade: t, other, trades: ts, neg: negOpen(other) };
+    });
     return [
-      ...state.trades.map((t) => ({ key: `t:${t.id}`, trade: t, other: otherOf(t) })),
+      ...tradeItems,
       ...chatOnlyPartners().map((id) => { const n = negOpen(id); return { key: `${n ? 'n' : 'c'}:${id}`, other: id, neg: n }; }),
     ];
+  }
+  const selectedOther = () => {
+    const k = state.selected;
+    if (!k) return null;
+    if (!k.startsWith('t:')) return k.slice(2);
+    const t = state.trades.find((x) => x.id === k.slice(2));
+    return t ? otherOf(t) : null;
   }
   const names = (ids) => ids.map((a) => assetLabel(a).main).join(', ') || 'Nothing';
   function itemHTML(it) {
@@ -1344,7 +1369,8 @@ ${rows}
     return `<button class="${NS}-item ${sel}" data-key="${esc(it.key)}">
       <div class="${NS}-irow">${isNew ? `<span class="${NS}-dot" title="New"></span>` : ''}
         <span class="${NS}-pill ${inc ? `${NS}-pill-in` : `${NS}-pill-out`}">${inc ? 'Offer from' : 'Offer to'}</span>
-        <strong>${esc(teamName(it.other))}</strong>${badge}<span class="${NS}-imeta">${esc(timeLeft(t.expires).replace('expires in ', ''))}</span></div>
+        ${it.neg ? `<span class="${NS}-pill ${NS}-pill-neg">Negotiation</span>` : ''}
+        <strong>${esc(teamName(it.other))}</strong>${badge}<span class="${NS}-imeta">${it.trades.length > 1 ? `${it.trades.length} offers &middot; ` : ''}${esc(timeLeft(t.expires).replace('expires in ', ''))}</span></div>
       <div class="${NS}-isum">Get <b>${esc(names(get))}</b> &middot; Give <b>${esc(names(give))}</b></div></button>`;
   }
   function paintList() {
@@ -1414,6 +1440,12 @@ ${rows}
           <div class="${NS}-dwho">${inc ? 'Offer from' : 'Offer to'} <b>${esc(teamName(other))}</b></div>
           <div class="${NS}-meta">Sent ${esc(ago(t.timestamp))}${left ? ` <span class="${NS}-mdot"></span> ${esc(left)}` : ''}</div>
           <div class="${NS}-meta">Time since last activity: <b class="${NS}-lastact" data-tid="${esc(t.id)}">${esc(sinceText(lastActivity(t)))}</b></div>
+          ${(() => {
+            const sibs = state.trades.filter((x) => otherOf(x) === other).sort((a, b) => b.timestamp - a.timestamp);
+            if (sibs.length < 2) return '';
+            return `<div class="${NS}-offers"><span>${sibs.length} offers with this team:</span>${sibs.map((x, i) =>
+              `<button class="${NS}-otab ${x.id === t.id ? `${NS}-on` : ''}" data-pickt="${esc(x.id)}">${x.to === state.me ? 'From them' : 'From you'} &middot; ${esc(ago(x.timestamp))}</button>`).join('')}</div>`;
+          })()}
           <div class="${NS}-acts ${NS}-dacts">${acts}</div>
           <div class="${NS}-slot"></div>
         </div>
@@ -1451,7 +1483,7 @@ ${rows}
         <div class="${NS}-negform"></div></div>`;
   }
   function negSectionHTML() {
-    const other = state.selected?.startsWith('n:') ? state.selected.slice(2) : null;
+    const other = selectedOther();
     const n = other && negOpen(other);
     if (!n) {
       return `<div class="${NS}-mod-b ${NS}-muted ${NS}-small">Talk through a deal before anyone sends an offer. Open negotiations
@@ -1624,7 +1656,7 @@ ${rows}
     const items = listItems();
     if (!items.some((it) => it.key === state.selected)) {
       // Same team, but a negotiation started or ended: keep it selected.
-      const same = state.selected && !state.selected.startsWith('t:') && items.find((it) => !it.trade && it.other === state.selected.slice(2));
+      const same = state.selected && !state.selected.startsWith('t:') && items.find((it) => it.other === state.selected.slice(2));
       const firstNew = items.find((it) => it.trade && it.trade.to === state.me && !state.seen.has(it.trade.id));
       // Only trades are picked on their own; conversations wait for a click.
       state.selected = (same || firstNew || items.find((it) => it.trade))?.key || null;
@@ -1649,7 +1681,7 @@ ${rows}
     html += sectionHTML('neg', 'Negotiations', negs);
     // One Private Trade Chat below both sections, for whatever is selected.
     html += `<div class="${NS}-divider"></div>`;
-    html += it ? `<div class="${NS}-card ${NS}-detail ${NS}-chatcard" data-id="${esc(it.trade?.id || '')}">${chatHTML(it.other, !!it.neg)}</div>`
+    html += it ? `<div class="${NS}-card ${NS}-detail ${NS}-chatcard" data-id="${esc(it.trade?.id || '')}">${chatHTML(it.other, !it.trade && !!it.neg)}</div>`
       : `<div class="${NS}-mod ${NS}-chatcard"><div class="${NS}-chat-head">${chatHeadHTML()}</div>
           <div class="${NS}-chat-none">Pick a trade or conversation above to chat with that team.</div></div>`;
     body.innerHTML = html;
@@ -1660,6 +1692,7 @@ ${rows}
       card.querySelectorAll('[data-act]').forEach((b) => (b.onclick = () => openAction(card, t, b.dataset.act)));
       const div = card.querySelector(`.${NS}-chat`);
       if (div) wireChat(div, t);
+      card.querySelectorAll('[data-pickt]').forEach((b) => (b.onclick = () => select(`t:${b.dataset.pickt}`)));
       const vb = card.querySelector('[data-values]');
       if (vb) {
         vb.onclick = () => {

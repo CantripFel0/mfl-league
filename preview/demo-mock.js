@@ -57,6 +57,9 @@
       // Outgoing: Breece Hall for Travis Kelce. Older, so it doesn't trigger a new-offer email.
       { trade_id: String(nextId++), offeringteam: ME, offeredto: '0007', will_give_up: '15708', will_receive: '11244',
         comments: '', timestamp: now() - 4 * 3600, expires: now() + 3 * 86400 },
+      // A second offer with 0002 (mine, older): both share one list entry and one chat.
+      { trade_id: String(nextId++), offeringteam: ME, offeredto: '0002', will_give_up: '15754', will_receive: '14783',
+        comments: '', timestamp: now() - 26 * 3600, expires: now() + 2 * 86400 },
     ];
   }
   seed();
