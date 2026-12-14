@@ -2,10 +2,8 @@
   "host": "https://www48.myfantasyleague.com",
   "league": "15759",
   "year": "auto",
-  "live": false,
-  "sendTo": [
-    "0001"
-  ],
+  "live": true,
+  "sendTo": "all",
   "nudgeDays": [
     2,
     5
