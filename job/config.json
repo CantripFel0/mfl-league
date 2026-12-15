@@ -14,7 +14,7 @@
     3,
     1
   ],
-  "calendarMatch": "draft|auction|deadline|keeper",
+  "calendarMatch": "draft|auction|deadline|keeper|free agency|roster limit",
   "lineupStatuses": [
     "D",
     "IR",

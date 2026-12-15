@@ -78,7 +78,7 @@ document.head.appendChild(s);
 - **Trade nudges:** the team an offer is waiting on, after 2 and 5 days with no reply
   (a chat message from that team restarts the clock), and once more when the offer expires within 36 hours.
 - **League calendar:** 10, 3 and 1 day before calendar events matching `calendarMatch`
-  (draft, auction, deadlines, keepers), to every team.
+  (draft, auction, deadlines, keepers, free agency, roster limits), to every team.
 - **Custom alerts:** lines in [`alerts.txt`](alerts.txt), sent on their date.
 - **Game-day lineup check** (Thursday, Saturday, Sunday and Monday mornings): starters who are
   Out (O), Doubtful (D), on IR, not available (NA: suspended, inactive) or on a bye, and
