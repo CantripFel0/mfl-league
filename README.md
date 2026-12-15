@@ -81,12 +81,13 @@ document.head.appendChild(s);
   (draft, auction, deadlines, keepers), to every team.
 - **Custom alerts:** lines in [`alerts.txt`](alerts.txt), sent on their date.
 - **Game-day lineup check** (Thursday, Saturday, Sunday and Monday mornings): starters who are
-  Out (O), Doubtful (D), on IR, not available (NA: suspended, inactive) or on a bye.
+  Out (O), Doubtful (D), on IR, not available (NA: suspended, inactive) or on a bye, and
+  empty starting spots (fewer starters than the league's lineup size, named by position or FLEX).
   Each owner gets one email listing theirs. Thursday covers Thu/Fri games, Saturday covers
-  Sat/Sun/Mon, Sunday covers Sunday, Monday covers Mon/Tue; byes show in every run.
+  Sat/Sun/Mon, Sunday covers Sunday, Monday covers Mon/Tue; byes and empty spots show in every run.
   The team set in `commissionerFranchise` gets a report on Thursday, Sunday and Monday
   (not Saturday) with each flagged team's owner name, email and phone, and their players
-  in that day's games (byes in the Sunday report). Owner contact details need a commissioner
+  in that day's games (byes and empty spots in the Sunday report). Owner contact details need a commissioner
   login and are never written to the run log. `lineupStatuses` sets which statuses count.
   To test another day: Actions > Daily league alerts > Run workflow > pick a "lineup day".
 

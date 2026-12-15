@@ -110,7 +110,7 @@ function queue(key, to, email) {
 const allowed = (fid) => CONFIG.sendTo === 'all' || arr(CONFIG.sendTo).includes(fid);
 
 // ---------- league data ----------
-const league = { name: '', franchises: {}, owners: {}, url: '' };
+const league = { name: '', franchises: {}, owners: {}, url: '', starters: { count: 0, slots: [] } };
 const teamName = (fid) => league.franchises[fid] || `Franchise ${+fid}`;
 const players = {};
 
@@ -124,6 +124,15 @@ async function loadLeague() {
     league.owners[f.id] = { owner: f.owner_name || '', email: f.email || '', phone: f.phone || f.cell || f.cell2 || '' };
   }
   league.url = `${HOST}/${YEAR}/home/${LEAGUE}`;
+  // Starting lineup rules: total starters and per-position limits ("1" or a range "1-3").
+  const st = j.league.starters || {};
+  league.starters = {
+    count: +st.count || 0,
+    slots: arr(st.position).map((x) => {
+      const [min, max] = String(x.limit || '0').split('-').map(Number);
+      return { pos: x.name, min: min || 0, max: max || min || 0 };
+    }),
+  };
 }
 
 async function loadPlayers(list) {
@@ -276,7 +285,7 @@ function customAlerts() {
 
 // ---------- 4. game-day lineup check ----------
 // Thursday, Saturday, Sunday and Monday mornings: starters who are Out, Doubtful, on IR,
-// not available or on a bye. Each owner gets one email for their flagged starters; the
+// not available or on a bye, and starting spots left empty. Each owner gets one email for their flagged starters; the
 // commissioner gets one report (not on Saturdays).
 const RUNS = {
   Thu: { label: 'Thursday', days: ['Thu', 'Fri'], commish: true },
@@ -309,6 +318,20 @@ async function weekStarters(week) {
     take(f, arr(f.players?.player).filter((p) => p.status === 'starter').map((p) => p.id));
   }
   return byTeam;
+}
+
+// Starting spots a lineup leaves open, by position where the league fixes the number
+// (QB 1, K 1...) and FLEX for the rest. Empty when the league sets no starter count.
+function emptySlots(list) {
+  const { count, slots } = league.starters;
+  const open = count - list.length;
+  if (!count || open <= 0) return [];
+  const have = {};
+  for (const pid of list) { const pos = players[pid]?.pos || ''; have[pos] = (have[pos] || 0) + 1; }
+  const out = [];
+  for (const s of slots) for (let i = have[s.pos] || 0; i < s.min && out.length < open; i++) out.push(s.pos);
+  while (out.length < open) out.push('FLEX');
+  return out;
 }
 
 async function lineupCheck() {
@@ -346,9 +369,15 @@ async function lineupCheck() {
   const want = new Set(arr(CONFIG.lineupStatuses || ['D', 'IR', 'NA', 'O']));
   const gameText = (g) => `${etShort(g.kickoff)} ET ${g.home ? 'vs' : '@'} ${g.opp}`;
 
+  if (league.starters.count) log(`  starting lineup: ${league.starters.count} spots (${league.starters.slots.map((x) => `${x.pos} ${x.min === x.max ? x.min : `${x.min}-${x.max}`}`).join(', ')})`);
+  else log('  starting lineup size not in the league settings - empty spots not checked');
   const report = [];
   for (const fid of Object.keys(league.franchises)) {
     const flagged = [];
+    // Empty starting spots: checked every run (an open spot can be filled until its games lock).
+    for (const pos of emptySlots(starters[fid] || [])) {
+      flagged.push({ name: `Empty ${pos} spot`, pos: 'Starting lineup', team: '', status: 'EMPTY', detail: '', game: '' });
+    }
     for (const pid of starters[fid] || []) {
       const p = players[pid] || { name: `Player #${pid}`, pos: '', team: '' };
       const g = games[p.team];
@@ -365,8 +394,8 @@ async function lineupCheck() {
     const email = buildLineupEmail({ league: { name: league.name, url: league.url }, team: teamName(fid), week, players: flagged,
       link: `${HOST}/${YEAR}/options?L=${LEAGUE}&O=02&FRANCHISE=${fid}` });
     queue(`lineup:${TODAY}:${fid}`, fid, email);
-    // Commissioner: today's games only; byes only in the Sunday report.
-    const forCommish = flagged.filter((x) => (x.status === 'BYE' ? dow === 'Sun' : true));
+    // Commissioner: today's games only; byes and empty spots only in the Sunday report.
+    const forCommish = flagged.filter((x) => (x.status === 'BYE' || x.status === 'EMPTY' ? dow === 'Sun' : true));
     if (forCommish.length) report.push({ team: teamName(fid), ...(league.owners[fid] || {}), players: forCommish });
   }
   if (!report.length && run.commish) log('  nothing flagged for the commissioner report');
