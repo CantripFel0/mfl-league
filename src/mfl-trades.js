@@ -141,11 +141,37 @@
     let m;
     if ((m = a.match(/^DP_(\d+)_(\d+)$/))) return { main: `${YEAR} pick ${+m[1] + 1}.${String(+m[2] + 1).padStart(2, '0')}`, sub: 'Draft pick' };
     if ((m = a.match(/^FP_(\d{4})_(\d{4})_(\d+)$/)))
-      return { main: `${m[2]} ${ordinal(+m[3])} round`, sub: `Draft pick · ${teamName(m[1])}'s` };
+      return { main: `${m[2]} ${ordinal(+m[3])} round`, sub: `Draft pick · ${teamName(m[1])}${/s$/i.test(teamName(m[1])) ? "'" : "'s"}` };
     if ((m = a.match(/^BB_([\d.]+)$/))) return { main: `$${(+m[1]).toFixed(2)}`, sub: 'Blind-bid dollars' };
     const p = state.players[a];
     return p ? { main: p.name, sub: [p.pos, p.team].filter(Boolean).join(' · ') } : { main: `Player #${a}`, sub: '' };
   }
+
+  // Every tradeable asset per team: roster players plus draft picks. The roster export has
+  // no picks, so future picks come from futureDraftPicks (FP_orig_year_round), and the
+  // owner-only assets export adds this year's picks (DP_round_pick) when there are any.
+  const isPick = (a) => /^(DP|FP)_/.test(a);
+  async function loadAssets() {
+    const [r, fp, as] = await Promise.all([
+      exportJSON('rosters'),
+      exportJSON('futureDraftPicks').catch(() => ({})),
+      exportJSON('assets').catch(() => ({})),
+    ]);
+    const out = {};
+    const add = (fid, ids) => { const l = (out[fid] = out[fid] || []); for (const id of ids) if (!l.includes(id)) l.push(id); };
+    for (const f of arr(r.rosters?.franchise)) add(f.id, arr(f.player).map((p) => p.id));
+    for (const f of arr(fp.futureDraftPicks?.franchise)) {
+      add(f.id, arr(f.futureDraftPick).map((d) => `FP_${d.originalPickFor}_${d.year}_${d.round}`));
+    }
+    for (const f of arr(as.assets?.franchise)) {
+      add(f.id, (JSON.stringify(f).match(/(DP_\d+_\d+|FP_\d{4}_\d{4}_\d+)/g) || []));
+    }
+    return out;
+  }
+  // Players by name, then picks by year and round.
+  const pickKey = (a) => { const m = a.match(/^FP_\d{4}_(\d{4})_(\d+)$/) || a.match(/^DP_(\d+)_(\d+)$/);
+    return m ? (a[0] === 'D' ? 0 : +m[1]) * 1000 + +m[2] * 10 : 0; };
+  const assetSort = (a, b) => (isPick(a) - isPick(b)) || (pickKey(a) - pickKey(b)) || assetLabel(a).main.localeCompare(assetLabel(b).main);
 
   function assetList(ids) {
     if (!ids.length) return `<li class="${NS}-asset ${NS}-muted">Nothing</li>`;
@@ -1219,17 +1245,20 @@
   const negState = { rosters: null, loading: null };
   async function negRoster(fid) {
     if (!negState.rosters) {
-      negState.loading = negState.loading || exportJSON('rosters').then((j) => {
-        negState.rosters = {};
-        for (const f of arr(j.rosters?.franchise)) negState.rosters[f.id] = arr(f.player).map((p) => p.id);
-      }).finally(() => { negState.loading = null; });
+      negState.loading = negState.loading || loadAssets().then((a) => { negState.rosters = a; })
+        .finally(() => { negState.loading = null; });
       await negState.loading;
     }
     const ids = negState.rosters[fid] || [];
     await loadPlayers(ids);
     return ids;
   }
-  const negLabel = (id) => { const l = assetLabel(id); return `${l.main.replace(/;/g, ',')}${l.sub ? ` (${l.sub.split(' · ')[0]})` : ''}`; };
+  const negLabel = (id) => {
+    const l = assetLabel(id), m = id.match(/^FP_(\d{4})_/);
+    if (m) return `${l.main} pick (${teamName(m[1]).replace(/[;()]/g, '')})`;
+    if (id.startsWith('DP_')) return `${l.main} (pick)`;
+    return `${l.main.replace(/;/g, ',')}${l.sub ? ` (${l.sub.split(' · ')[0]})` : ''}`;
+  };
 
   async function paintNegForm() {
     const box = body.querySelector(`.${NS}-negform`);
@@ -1253,7 +1282,7 @@
       loading = true;
       negRoster(state.me).then(paintNegForm).catch((e) => toast(`Couldn't load rosters: ${e.message}`));
     }
-    const avail = (ids, taken) => ids.filter((id) => !taken.includes(id)).sort((a, b) => negLabel(a).localeCompare(negLabel(b)));
+    const avail = (ids, taken) => ids.filter((id) => !taken.includes(id)).sort(assetSort);
     const chipBox = (ids, side) => `<div class="${NS}-chips ${NS}-negbox ${NS}-negbox-${side}">${ids.length
       ? ids.map((id) => `<span class="${NS}-chip">${esc(negLabel(id))}<button data-negrm="${esc(id)}" data-side="${side}" title="Remove" aria-label="Remove">&times;</button></span>`).join('')
       : `<span class="${NS}-muted ${NS}-small">None added</span>`}</div>`;
@@ -1265,8 +1294,8 @@
       <div class="${NS}-neglbl">Start Negotiation</div>
       <select data-negteam><option value="">Pick a team&hellip;</option>${teams.map((id) => `<option value="${id}" ${id === d.team ? 'selected' : ''}>${esc(teamName(id))}</option>`).join('')}</select>
       <div class="${NS}-cols ${NS}-negcols">
-        <div class="${NS}-col ${NS}-get"><h4>Interested in</h4>${pick('get', theirs, d.get, !!d.team, 'Add their player&hellip;')}${chipBox(d.get, 'get')}</div>
-        <div class="${NS}-col ${NS}-give"><h4>Available assets</h4>${pick('give', mine, d.give, true, 'Add your player&hellip;')}${chipBox(d.give, 'give')}</div>
+        <div class="${NS}-col ${NS}-get"><h4>Interested in</h4>${pick('get', theirs, d.get, !!d.team, 'Add their player or pick&hellip;')}${chipBox(d.get, 'get')}</div>
+        <div class="${NS}-col ${NS}-give"><h4>Available assets</h4>${pick('give', mine, d.give, true, 'Add your player or pick&hellip;')}${chipBox(d.give, 'give')}</div>
       </div>
       <textarea data-negtext maxlength="${NEG_MAX}" rows="3" placeholder="Your message (optional)">${esc(d.text)}</textarea>
       <div class="${NS}-chat-foot"><span>Long messages go in parts</span><span data-negcount>${d.text.length}/${NEG_MAX}${parts > 1 ? ` (${parts} messages)` : ''}</span></div>
@@ -1464,10 +1493,8 @@
     const them = t.from; // counters only exist for incoming offers
     slot.innerHTML = `<div class="${NS}-confirm ${NS}-muted">Loading rosters…</div>`;
     try {
-      // FRANCHISE only takes a single id, so fetch all rosters in one call.
-      const j = await exportJSON('rosters');
-      const rosters = {};
-      for (const f of arr(j.rosters?.franchise)) rosters[f.id] = arr(f.player).map((p) => p.id);
+      // All teams' players and draft picks in one go.
+      const rosters = await loadAssets();
       const mine = rosters[state.me] || [], theirs = rosters[them] || [];
       await loadPlayers([...mine, ...theirs]);
       // Pre-fill from the original offer: I gave t.receive, I got t.giveUp.
@@ -1477,8 +1504,7 @@
       const uniq = (xs) => [...new Set(xs)];
       const mineAll = uniq([...t.receive, ...mine.filter((a) => !t.giveUp.includes(a))]);
       const theirsAll = uniq([...t.giveUp, ...theirs.filter((a) => !t.receive.includes(a))]);
-      const byName = (a, b) => assetLabel(a).main.localeCompare(assetLabel(b).main);
-      const picks = (ids, pre, side) => ids.slice().sort(byName).map((a) => {
+      const picks = (ids, pre, side) => ids.slice().sort(assetSort).map((a) => {
         const l = assetLabel(a);
         return `<label class="${NS}-pick"><input type="checkbox" data-side="${side}" value="${esc(a)}" ${pre.has(a) ? 'checked' : ''}>
           <div><span>${esc(l.main)}</span><small>${esc(l.sub)}</small></div></label>`;

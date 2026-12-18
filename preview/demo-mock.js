@@ -80,6 +80,9 @@
         return ok({ pendingTrades: { pendingTrade: trades.filter((t) => t.offeringteam === ME || t.offeredto === ME) } });
       case 'rosters':
         return ok({ rosters: { franchise: Object.entries(rosters).map(([id, ps]) => ({ id, player: ps.map((pid) => ({ id: pid })) })) } });
+      case 'futureDraftPicks': // each team owns its 2027 1st-3rd round picks
+        return ok({ futureDraftPicks: { franchise: Object.keys(FRANCHISES).map((id) => ({ id,
+          futureDraftPick: [1, 2, 3].map((round) => ({ year: '2027', round: String(round), originalPickFor: id })) })) } });
     }
     return ok({ error: { $t: 'Not available in the demo' } });
   }
@@ -149,7 +152,7 @@
   window.fetch = async (input, init = {}) => {
     const url = new URL(typeof input === 'string' ? input : input.url, location.href);
     const isExport = /\/\d{4}\/export$/.test(url.pathname) &&
-      ['league', 'players', 'pendingTrades', 'rosters'].includes(url.searchParams.get('TYPE'));
+      ['league', 'players', 'pendingTrades', 'rosters', 'futureDraftPicks', 'assets'].includes(url.searchParams.get('TYPE'));
     const isImport = /\/\d{4}\/import$/.test(url.pathname); // every write is faked, so the demo never changes MFL
     if (/\/fflnetdynamic\d{4}\/\d+_chat\.xml$/.test(url.pathname)) return chatXml();
     if (/\/\d{4}\/options$/.test(url.pathname) && url.searchParams.get('O') === '101') return powerRankPage();
