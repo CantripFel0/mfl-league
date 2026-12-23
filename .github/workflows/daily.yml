@@ -2,7 +2,9 @@ name: Daily league alerts
 
 on:
   schedule:
-    - cron: '17 13 * * *'   # 13:17 UTC = 8:17 AM ET in winter, 9:17 AM ET in summer
+    # Every hour. GitHub starts scheduled runs late (often by hours), so one slot a day can't
+    # be relied on. job/daily.js does the day's work once, in the first run after 8 AM ET.
+    - cron: '7 * * * *'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -26,6 +28,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}   # newest commit, so a queued run sees what was already sent
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -35,6 +39,7 @@ jobs:
           MFL_APIKEY: ${{ secrets.MFL_APIKEY }}
           MFL_USERNAME: ${{ secrets.MFL_USERNAME }}
           MFL_PASSWORD: ${{ secrets.MFL_PASSWORD }}
+          SCHEDULED: ${{ github.event_name == 'schedule' && '1' || '' }}
           DRY_RUN: ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run) && '1' || '' }}
           LINEUP_DAY: ${{ (github.event_name == 'workflow_dispatch' && inputs.lineup_day != 'today') && inputs.lineup_day || '' }}
       - name: Save what was sent

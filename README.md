@@ -73,8 +73,10 @@ document.head.appendChild(s);
 ```
 
 ## Daily alerts (GitHub Actions)
-`.github/workflows/daily.yml` runs `job/daily.js` every morning (8:17 AM ET in winter,
-9:17 AM in summer). It emails through MFL, like the panel:
+`.github/workflows/daily.yml` runs `job/daily.js` once a day, after 8 AM ET.
+GitHub starts scheduled runs late (often by hours), so there is a slot every hour: the first one
+after 8 AM does the day's work and the rest stop right away. Dropped connections are retried, and
+if a run fails the next slots try again (up to 4 times a day). It emails through MFL, like the panel:
 - **Trade nudges:** the team an offer is waiting on, after 2 and 5 days with no reply
   (a chat message from that team restarts the clock), and once more when the offer expires within 36 hours.
 - **League calendar:** 10, 3 and 1 day before calendar events matching `calendarMatch`

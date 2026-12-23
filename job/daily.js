@@ -48,11 +48,55 @@ function saveState(state) {
   const cutoff = etDate(NOW - 200 * DAY);
   for (const [k, d] of Object.entries(state.sent)) if (d < cutoff) delete state.sent[k];
   state.month = TODAY.slice(0, 7);
-  const sorted = { month: state.month, sent: Object.fromEntries(Object.entries(state.sent).sort()) };
+  const sorted = { month: state.month, done: state.done, tries: state.tries, sent: Object.fromEntries(Object.entries(state.sent).sort()) };
   fs.writeFileSync(STATE_FILE, JSON.stringify(sorted, null, 2) + '\n');
 }
 
+// ---------- one full run a day ----------
+// GitHub starts scheduled runs hours late and drops some, so the workflow has a slot every
+// hour. The first slot after 8 AM ET does the day's work; the rest stop here. If a run
+// fails, the next slots try again, up to MAX_TRIES that day. Sent emails never repeat.
+const START_HOUR = 8, MAX_TRIES = 4;
+function skipReason(state) {
+  if (!process.env.SCHEDULED) return '';
+  const hour = +new Date(NOW * 1000).toLocaleString('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: TZ });
+  if (hour < START_HOUR) return `before ${START_HOUR} AM ET`;
+  if (state.done === TODAY) return 'already done today';
+  if (state.tries?.date === TODAY && state.tries.n >= MAX_TRIES) return `failed ${MAX_TRIES} times today, trying again tomorrow`;
+  return '';
+}
+function countFailure(state) {
+  state.tries = { date: TODAY, n: (state.tries?.date === TODAY ? state.tries.n : 0) + 1 };
+}
+
 // ---------- MFL API ----------
+// fetch with retries for dropped connections, timeouts and MFL server errors. Emails
+// (once: true) are only retried when the connection was never made, so none goes twice.
+const RETRY_WAITS = (process.env.RETRY_WAITS || '5,15,30,60').split(',').map((s) => s * 1000);
+const NOT_CONNECTED = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
+let retryBudget = 4 * 60e3; // total waiting allowed per run (the workflow stops at 10 minutes)
+async function request(url, init = {}, { once = false } = {}) {
+  for (let i = 0; ; i++) {
+    const t0 = Date.now();
+    let why, again;
+    try {
+      const r = await fetch(url, { ...init, signal: AbortSignal.timeout(30e3) });
+      if (once || (r.status < 500 && r.status !== 429)) return r;
+      why = `HTTP ${r.status}`; again = true;
+    } catch (e) {
+      const code = e.cause?.code || e.cause?.errors?.[0]?.code || '';
+      why = [e.message, code || e.cause?.message].filter(Boolean).join(': ');
+      again = !once || NOT_CONNECTED.has(code);
+    }
+    const wait = RETRY_WAITS[i];
+    retryBudget -= Date.now() - t0 + (wait || 0);
+    const host = new URL(url).host; // never the full URL: it can carry the API key
+    if (!again || wait === undefined || retryBudget < 0) throw new Error(`could not reach ${host} (${why})`);
+    log(`  ${host}: ${why} - trying again in ${wait / 1000}s`);
+    await sleep(wait);
+  }
+}
+
 let auth = null; // { cookie } or { apikey }
 let YEAR = null;
 const HOST = CONFIG.host.replace(/\/$/, '');
@@ -64,7 +108,7 @@ async function login(year) {
   const user = process.env.MFL_USERNAME, pass = process.env.MFL_PASSWORD;
   if (!user || !pass) return process.env.MFL_APIKEY ? { apikey: process.env.MFL_APIKEY } : null;
   const body = new URLSearchParams({ USERNAME: user, PASSWORD: pass, XML: '1' });
-  const r = await fetch(`https://api.myfantasyleague.com/${year}/login`, { method: 'POST', body });
+  const r = await request(`https://api.myfantasyleague.com/${year}/login`, { method: 'POST', body });
   const txt = await r.text();
   // Success looks like <status MFL_USER_ID="...">OK</status>.
   const m = txt.match(/MFL_USER_ID="([^"]+)"/) || txt.match(/cookie_value="([^"]+)"/);
@@ -82,7 +126,7 @@ const NFL_TYPES = new Set(['nflSchedule', 'injuries', 'nflByeWeeks']);
 async function exportJSON(type, params = {}, year = YEAR) {
   const nfl = NFL_TYPES.has(type);
   const qs = new URLSearchParams(nfl ? { TYPE: type, JSON: '1', ...params } : withAuth({ TYPE: type, L: LEAGUE, JSON: '1', ...params }));
-  const r = await fetch(`${nfl ? 'https://api.myfantasyleague.com' : HOST}/${year}/export?${qs}`, { headers: nfl ? {} : headers() });
+  const r = await request(`${nfl ? 'https://api.myfantasyleague.com' : HOST}/${year}/export?${qs}`, { headers: nfl ? {} : headers() });
   const j = await r.json().catch(() => ({ error: { $t: `HTTP ${r.status}` } }));
   if (j.error) throw new Error(`${type}: ${j.error.$t || JSON.stringify(j.error)}`);
   await sleep(250); // be gentle with MFL
@@ -92,7 +136,7 @@ async function exportJSON(type, params = {}, year = YEAR) {
 async function sendEmail(fid, subject, html) {
   if (!/^\d{4}$/.test(String(fid)) || fid === '0000') throw new Error(`refusing to send without one franchise (got "${fid}")`);
   const body = new URLSearchParams(withAuth({ TYPE: 'emailMessage', L: LEAGUE, SEND_TO: fid, SUBJECT: subject, BODY: html }));
-  const r = await fetch(`${HOST}/${YEAR}/import`, { method: 'POST', headers: headers(), body });
+  const r = await request(`${HOST}/${YEAR}/import`, { method: 'POST', headers: headers(), body }, { once: true });
   const txt = await r.text();
   const err = txt.match(/<error[^>]*>([\s\S]*?)<\/error>/i);
   if (!r.ok || err) throw new Error(err ? err[1].trim() : `HTTP ${r.status}`);
@@ -158,7 +202,7 @@ function asset(a) {
 // Private League Chat messages (the trade chat). Only recent ones are kept by MFL.
 async function loadChat() {
   try {
-    const r = await fetch(`${HOST}/fflnetdynamic${YEAR}/${LEAGUE}_chat.xml?random=${Math.random().toString(36).slice(2, 8)}`);
+    const r = await request(`${HOST}/fflnetdynamic${YEAR}/${LEAGUE}_chat.xml?random=${Math.random().toString(36).slice(2, 8)}`);
     const xml = await r.text();
     const out = [];
     for (const m of xml.matchAll(/<message\b([^>]*)\/?>/g)) {
@@ -413,6 +457,8 @@ async function lineupCheck() {
 const state = loadState();
 
 async function main() {
+  const skip = skipReason(state);
+  if (skip) { log(`Nothing to do: ${skip}.`); return; }
   log(`Daily league job - ${TODAY} - league ${LEAGUE} - ${DRY ? 'DRY RUN (nothing sent)' : 'LIVE'}`);
   const thisYear = +TODAY.slice(0, 4);
   auth = await login(thisYear);
@@ -423,7 +469,10 @@ async function main() {
   // "auto": this year's league if it exists yet, else last year's (before the league renews).
   const years = CONFIG.year === 'auto' ? [thisYear, thisYear - 1] : [+CONFIG.year];
   for (const y of years) {
-    try { YEAR = y; await loadLeague(); break; } catch (e) { log(`  ${y}: ${e.message}`); YEAR = null; }
+    try { YEAR = y; await loadLeague(); break; } catch (e) {
+      if (/^could not reach/.test(e.message)) throw e; // an outage doesn't mean "use last year's league"
+      log(`  ${y}: ${e.message}`); YEAR = null;
+    }
   }
   if (!YEAR) throw new Error('League not found for any year tried');
   log(`League: ${league.name} (${YEAR}), ${Object.keys(league.franchises).length} teams`);
@@ -447,10 +496,12 @@ async function main() {
     try {
       await sendEmail(m.to, m.subject, m.html);
       state.sent[m.key] = TODAY;
+      saveState(state); // right away, so a crash can't make it send twice
     } catch (e) {
       failures.push(`email to ${teamName(m.to)}: ${e.message}`);
     }
   }
+  if (failures.length) countFailure(state); else if (!process.env.LINEUP_DAY) state.done = TODAY;
   if (!DRY) saveState(state);
   if (failures.length) {
     log(`\nProblems:\n  ${failures.join('\n  ')}`);
@@ -458,4 +509,8 @@ async function main() {
   }
 }
 
-main().catch((e) => { console.error(e.message); process.exitCode = 1; });
+main().catch((e) => {
+  console.error(e.message);
+  if (!DRY) { countFailure(state); saveState(state); }
+  process.exitCode = 1;
+});

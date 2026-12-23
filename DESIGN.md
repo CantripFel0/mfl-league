@@ -117,7 +117,7 @@ add the following in MFL's commissioner appearance settings (header HTML):
 - Fallback if MFL's chat proves unreliable: own store on Cloudflare.
 
 ## Daily alerts job (2026-12-11)
-- GitHub Actions, once a day; MFL login stored as repository secrets (user chose this over
+- GitHub Actions, once a day (hourly slots, first one after 8 AM ET does the work); MFL login stored as repository secrets (user chose this over
   browser-only nudges so non-trade alerts are possible).
 - Trade nudges go to the team the offer is waiting on. "Activity" = offer time or the receiving
   team's latest private chat message to the offering team (MFL keeps only recent chat).
